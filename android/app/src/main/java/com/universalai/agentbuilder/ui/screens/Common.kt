@@ -25,7 +25,6 @@ import com.universalai.agentbuilder.ui.components.UaFoundationTag
 import com.universalai.agentbuilder.ui.components.UaTopAppBar
 import com.universalai.agentbuilder.ui.theme.Dimens
 import com.universalai.agentbuilder.ui.theme.UaColors
-import androidx.compose.foundation.verticalScroll
 
 /**
  * Shared shell for foundation screens: top bar with back, FOUNDATION tag, a headline and an

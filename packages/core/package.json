@@ -1,0 +1,18 @@
+{
+  "name": "@universal-ai/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared deterministic domain logic for Universal AI: cost, permissions, budget, templates, roadmap",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^3.2.7"
+  }
+}

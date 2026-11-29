@@ -1,0 +1,41 @@
+# Cloudflare Worker configuration.
+# Docs: https://developers.cloudflare.com/workers/wrangler/configuration/
+#
+# After creating the D1 database (`npx wrangler d1 create universal-ai-db`) paste the
+# returned database_id below. Everything else is safe to keep as-is.
+
+name = "universal-ai-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-15"
+workers_dev = true
+
+# Secrets (never commit real values):
+#   npx wrangler secret put APP_ORIGIN      -> https://<your-pages-domain-or-origin>
+#   npx wrangler secret put SETUP_TOKEN     -> one-time bootstrap token (16+ random chars)
+#   npx wrangler secret put SESSION_SECRET  -> 32+ random bytes (base64url)
+#   npx wrangler secret put GEMINI_API_KEY  -> from https://aistudio.google.com (free tier OK)
+
+[vars]
+ENVIRONMENT = "production"
+APP_NAME = "Universal AI"
+LOG_LEVEL = "info"
+COOKIE_SECURE = "true"
+GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
+# Pricing hints (integer cents per 1M tokens). 0 = free tier / unknown -> budget tracks tokens only.
+# Set these only if you switch the Gemini project to a paid tier (requires your approval).
+GEMINI_INPUT_PRICE_PER_M_CENTS = "0"
+GEMINI_OUTPUT_PRICE_PER_M_CENTS = "0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "universal-ai-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# R2 binding for files/knowledge arrives with Phase 4 (files + knowledge base).
+# [[r2_buckets]]
+# binding = "FILES"
+# bucket_name = "universal-ai-files"
+
+[observability]
+enabled = true

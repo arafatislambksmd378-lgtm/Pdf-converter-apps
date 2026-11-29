@@ -1,0 +1,23 @@
+{
+  "name": "universal-ai-agent-builder",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Universal AI — Agent Builder & Workspace: native Android client + Cloudflare Workers/TypeScript backend (D1, R2)",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "workspaces": [
+    "packages/*",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @universal-ai/api",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "verify": "npm run typecheck && npm run test && npm run build",
+    "db:migrate:local": "npm run db:migrate:local --workspace @universal-ai/api"
+  },
+  "license": "UNLICENSED"
+}

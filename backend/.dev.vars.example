@@ -1,0 +1,13 @@
+# Copy to .dev.vars for local development ONLY — never commit .dev.vars.
+# All values here are placeholders; real secrets are Wrangler secrets in production.
+ENVIRONMENT=development
+APP_NAME=Universal AI
+LOG_LEVEL=info
+COOKIE_SECURE=false
+APP_ORIGIN=http://localhost:3000
+SETUP_TOKEN=replace-with-32-random-chars
+SESSION_SECRET=replace-with-base64url-32-random-bytes
+GEMINI_API_KEY=
+GEMINI_DEFAULT_MODEL=gemini-2.5-flash
+GEMINI_INPUT_PRICE_PER_M_CENTS=0
+GEMINI_OUTPUT_PRICE_PER_M_CENTS=0

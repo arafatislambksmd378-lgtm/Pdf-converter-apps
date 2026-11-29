@@ -1,0 +1,26 @@
+node_modules/
+dist/
+build/
+.wrangler/
+.dev.vars
+.dev-data/
+.env
+.env.*
+!.env.example
+coverage/
+*.log
+.DS_Store
+.vite/
+.eslintcache
+
+# --- Android ---
+.gradle/
+local.properties
+*.keystore
+*.jks
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab

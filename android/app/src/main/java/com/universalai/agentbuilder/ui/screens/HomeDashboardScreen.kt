@@ -46,7 +46,7 @@ import com.universalai.agentbuilder.ui.components.UaStatusChip
 import com.universalai.agentbuilder.ui.theme.Dimens
 import com.universalai.agentbuilder.ui.theme.UaColors
 import com.universalai.agentbuilder.viewmodel.HomeViewModel
-import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.viewmodel.koinViewModel
 
 /**
  * Home Dashboard — the reference's flagship screen. Greeting + avatar + bell up top, search,

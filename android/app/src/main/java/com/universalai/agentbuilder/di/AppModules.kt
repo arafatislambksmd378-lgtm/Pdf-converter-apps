@@ -10,7 +10,7 @@ import com.universalai.agentbuilder.data.repository.DashboardRepository
 import com.universalai.agentbuilder.viewmodel.HomeViewModel
 import kotlinx.coroutines.runBlocking
 import org.koin.android.ext.koin.androidContext
-import org.koin.androidx.viewmodel.dsl.viewModel
+import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
 private val dataModule = module {

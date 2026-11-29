@@ -11,19 +11,19 @@ import org.junit.Test
  * supplied reference screens and must not drift.
  */
 class DesignTokensTest {
-    private fun argb(color: androidx.compose.ui.graphics.Color): Long = color.toArgb().toLong() and 0xFFFFFFFF
+    private fun argb(color: androidx.compose.ui.graphics.Color): Long = color.toArgb().toLong() and 0xFFFFFFFFL
 
     @Test
     fun primaryGreenMatchesReference() {
-        assertEquals(0xFF168B35, argb(UaColors.Primary))
-        assertEquals(0xFF086D27, argb(UaColors.PrimaryDeep))
-        assertEquals(0xFFE9F7E8, argb(UaColors.LightGreen))
-        assertEquals(0xFFFFF6C9, argb(UaColors.SoftYellow))
-        assertEquals(0xFFFFFFFF, argb(UaColors.Surface))
-        assertEquals(0xFFF8FBF5, argb(UaColors.Background))
-        assertEquals(0xFFE3EAE1, argb(UaColors.Border))
-        assertEquals(0xFF18251B, argb(UaColors.MainText))
-        assertEquals(0xFF718074, argb(UaColors.SecondaryText))
+        assertEquals(0xFF168B35L, argb(UaColors.Primary))
+        assertEquals(0xFF086D27L, argb(UaColors.PrimaryDeep))
+        assertEquals(0xFFE9F7E8L, argb(UaColors.LightGreen))
+        assertEquals(0xFFFFF6C9L, argb(UaColors.SoftYellow))
+        assertEquals(0xFFFFFFFFL, argb(UaColors.Surface))
+        assertEquals(0xFFF8FBF5L, argb(UaColors.Background))
+        assertEquals(0xFFE3EAE1L, argb(UaColors.Border))
+        assertEquals(0xFF18251BL, argb(UaColors.MainText))
+        assertEquals(0xFF718074L, argb(UaColors.SecondaryText))
     }
 
     @Test

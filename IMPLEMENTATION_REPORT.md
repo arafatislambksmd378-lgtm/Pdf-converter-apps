@@ -30,20 +30,20 @@ This report is deliberately conservative: **only what was executed is claimed.**
 | Core tests | **42/42 pass** |
 | Worker build (`scripts/build.mjs`) | **PASS** — `backend/dist/index.js`, 257.8 kb |
 | `db:migrate:local` | **PASS** — `0001_initial` applied (dev server smoke) |
-| Android compile/tests/lint/APK | **NOT EXECUTED LOCALLY** — no SDK in this environment; wired in CI (`ci.yml`) — **first CI run pending** |
+| Android compile/tests/lint/APK | **PASS via CI** — run `46219554043` (push) and `46219557692` (PR merge result): `:app:testDebugUnitTest` ✅, `:app:lintDebug` ✅, `:app:assembleDebug` ✅. Artifact `universal-ai-debug-apk-f31a48f0…`, 18.8 MB, debug-signed. Local toolchain absent — CI is the evidence. |
 
 Smoke evidence (dev server, port 8797): `/health` → `migrationsApplied:1`; `/api/v1/system/config` → 200, no secrets; `/system/status` → `providerConfigured:false`; setup flow → **201**, user created; bearer `/auth/me` → 200; cookie PUT without CSRF → **403**; bearer PUT without CSRF → **200**; disallowed origin → **403**; dashboard → honest zeros + note.
 
 ## Phase 1 acceptance criteria
 
-1. Android project builds — **PENDING CI** (workflow in place; expect `:app:assembleDebug`).
+1. Android project builds — **MET** (`assembleDebug` green in CI; debug APK artifact uploaded).
 2. Backend builds — **MET** (257.8 kb bundle).
 3. Typecheck passes — **MET** (backend + core + base).
-4. Android compilation passes — **PENDING CI** (see #1).
-5. CI workflows execute — **PENDING FIRST PUSH** (this branch).
+4. Android compilation passes — **MET** (CI `compileDebugKotlin` + lint + unit tests green).
+5. CI workflows execute — **MET** (all 6 runs this session completed; latest run on final tip green on both jobs).
 6. Migrations execute — **MET** (dev SQLite; CI re-applies on every run).
 7. Health endpoint valid — **MET** (200/`ok` with migration count; 503 path implemented).
-8. Navigation works — **STRUCTURALLY MET** (stable routes, 22 destinations, singleTop) — no device/emulator yet; CI compile + owner on-device to confirm.
+8. Navigation works — **PARTIALLY MET** (compile-verified routes, singleTop/restoreState, RoutesTest green) — not yet exercised on a device/emulator.
 9. Design system reusable — **MET** (all screens compose shared tokens/components).
 10. Screens follow reference — **MET BY INSPECTION** (layout, palette, nav, copy) — screenshots unavailable (no emulator); CI APK is the visual artifact.
 11. No major layout overflow — **MET BY DESIGN** (scroll containers, weighted rows, 360/390/412 dp guidance) — **not visually verified**.
@@ -53,8 +53,8 @@ Smoke evidence (dev server, port 8797): `/health` → `migrationsApplied:1`; `/a
 
 ## Known issues / gaps (honest)
 
-- **Android has never been compiled.** Kotlin/Compose sources are hand-verified but not machine-verified; expect CI to catch API-mismatch nits (Compose BOM 2024.12.01, Material 3 1.3.x). If red, fixes land on this branch.
-- Screenshots for the 21 screens are **not available** — deliver via CI APK on owner hardware.
+- Android compile needed 3 CI fix rounds (nonexistent `koin-androidx-viewmodel` → Koin 4.x API migration `org.koin.core.module.dsl.viewModel` / `org.koin.compose.viewmodel.koinViewModel`; `verticalScroll` import; unresolved icon import; Long literals in tests). Final state is green, but this is exactly why the owner should treat CI as the build gate.
+- Screenshots for the 21 screens are **not available** — no emulator/device in this environment; deliver via CI APK on owner hardware.
 - Gradle wrapper jar is sourced from `android/architecture-samples` (API-fetched); `wrapper-validation` in CI will confirm integrity.
 - Release build: R8 off, no signing — owner action; debug APK only from CI.
 - Koin `runBlocking` token lookup in OkHttp interceptor is acceptable at this traffic level; Phase 2 reads token synchronously from a warm DataStore snapshot.
@@ -75,4 +75,4 @@ No secrets in repo (grep-verified). Server-side keys only; CSRF enforced for coo
 
 ## Verdict
 
-Backend foundation: implemented, tested, evidenced. Android foundation: implemented, **not yet compiled** — CI is the gate. Phase 1 delivers what it claims and labels the rest plainly.
+Backend foundation: implemented, tested, evidenced. Android foundation: implemented and **CI-verified** (compile, unit tests, lint, debug APK). Screens are compile- and lint-verified but not device-rendered here — owner visual pass on the CI APK is the remaining check. Phase 1 delivers what it claims and labels the rest plainly.

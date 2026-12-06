@@ -28,11 +28,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
 
-      - name: Unit tests + assemble debug
+      - name: Unit tests + assemble debug (+ compile instrumented tests)
         run: |
           set +e
           chmod +x gradlew
-          ./gradlew --console=plain --stacktrace :app:testDebugUnitTest :app:assembleDebug > build.log 2>&1
+          ./gradlew --console=plain --stacktrace :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest > build.log 2>&1
           STATUS=$?
           python3 - <<'PY'
           import re

@@ -1,5 +1,8 @@
 package com.arena.pdfcreator.ui.tools.edit
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -378,7 +381,7 @@ private fun AddTextQuickBox(onAdd: (String, Float) -> Unit) {
 
 @Composable
 private fun Modifier.verticalScrollCompat(): Modifier =
-    this.then(androidx.compose.foundation.verticalScroll(androidx.compose.foundation.rememberScrollState(initial = 0)))
+    this.then(Modifier.verticalScroll(rememberScrollState()))
 
 // ---------------------------------------------------------------- watermark etc.
 

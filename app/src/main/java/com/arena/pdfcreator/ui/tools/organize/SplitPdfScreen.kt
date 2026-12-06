@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -279,7 +280,7 @@ fun SplitPdfScreen(
                                     val thumb = state.thumbs[index]
                                     if (thumb != null) {
                                         androidx.compose.foundation.Image(
-                                            bitmap = androidx.compose.ui.graphics.asImageBitmap(thumb),
+                                            bitmap = thumb.asImageBitmap(),
                                             contentDescription = "Page ${index + 1}",
                                             modifier = Modifier.fillMaxWidth(),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Fit

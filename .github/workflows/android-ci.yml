@@ -60,7 +60,9 @@ jobs:
                   break
               print(f"::error file={f},line={l}::{msg[:900]}")
           if not out:
-              print('::error::Gradle failed with no parseable error lines')
+              tail = [l for l in lines if l.strip()][-25:]
+              msg = ' \\n '.join(tail)[:6000]
+              print('::error::Gradle failed with no parseable error lines: ' + msg.replace('%', '%25').replace('\r', ' '))
           PY
           echo "--- tail of build log ---"
           tail -c 4000 build.log

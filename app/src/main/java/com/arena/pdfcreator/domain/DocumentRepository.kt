@@ -36,6 +36,8 @@ class DocumentRepository(
     fun observeFavoriteTools(): Flow<List<FavoriteEntity>> = favoriteDao.observeAll()
     fun search(query: String): Flow<List<DocumentEntity>> = documentDao.search(query)
 
+    suspend fun documentById(id: Long): DocumentEntity? = documentDao.byId(id)
+
     suspend fun registerFile(file: File, source: String = "created", originTool: String? = null): Long =
         withContext(Dispatchers.IO) {
             val pageCount = if (file.name.endsWith(".pdf", true)) {

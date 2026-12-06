@@ -67,6 +67,7 @@ object Routes {
 
     // Shared
     const val Preview = "preview/{docId}"
+    const val PREVIEW_ROUTE = "preview/{docId}"
     const val Result = "result/{sessionId}"
 
     fun imagesToPdfSuccess(docId: Long) = "tool/images_to_pdf/success/$docId"

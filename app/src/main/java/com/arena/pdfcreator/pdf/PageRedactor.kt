@@ -33,7 +33,7 @@ object PageRedactor {
         val rect = Rect(x, y, x + w, y + h)
         // Parse the page content (handles single streams and content arrays).
         val tokens = try {
-            PDFStreamParser(page.contents).parse()
+            PDFStreamParser(page).parse()
         } catch (e: Exception) {
             emptyList()
         }

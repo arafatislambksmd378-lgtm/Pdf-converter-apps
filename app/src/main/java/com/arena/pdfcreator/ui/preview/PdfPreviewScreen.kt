@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,7 +80,6 @@ class PdfPreviewViewModel @Inject constructor(
     fun load(documentId: Long) {
         viewModelScope.launch {
             _state.value = PreviewState(loading = true)
-            val docs = (repository.observeAll() as? kotlinx.coroutines.flow.Flow<*>) // not used
             val entity = withContext(Dispatchers.IO) {
                 // read directly through DAO-backed repo
                 repositoryDocument(documentId)
@@ -118,7 +118,7 @@ fun PdfPreviewScreen(
     onHome: () -> Unit,
     viewModel: PdfPreviewViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycleCompat()
+    val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     LaunchedEffect(documentId) { viewModel.load(documentId) }
 
@@ -210,5 +210,3 @@ fun PdfPreviewScreen(
 }
 
 @Composable
-private fun <T> StateFlow<T>.collectAsStateWithLifecycleCompat(): androidx.compose.runtime.State<T> =
-    androidx.compose.runtime.collectAsState(this, this.value)

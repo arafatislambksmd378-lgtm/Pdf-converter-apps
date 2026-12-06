@@ -4,6 +4,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.CopyAll
 import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.Notes
+import androidx.compose.material.icons.filled.Opacity
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.AutoFixHigh

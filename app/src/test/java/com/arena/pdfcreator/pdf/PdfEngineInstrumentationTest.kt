@@ -9,9 +9,14 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import androidx.test.core.app.ApplicationProvider
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
 /**
@@ -19,12 +24,15 @@ import java.io.File
  * that prove merge / split / page operations / protection actually work, rather
  * than only asserting intent.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class PdfEngineInstrumentationTest {
 
     private lateinit var dir: File
 
     @Before
     fun setUp() {
+        PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
         dir = File(System.getProperty("java.io.tmpdir"), "pdfcreator-test-${System.nanoTime()}").apply { mkdirs() }
     }
 

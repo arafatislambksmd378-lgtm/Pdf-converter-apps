@@ -7,6 +7,9 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -22,6 +25,8 @@ import java.util.zip.Deflater
  * A real encoded PNG is produced by the tiny encoder below, which keeps the test
  * free of AWT (unavailable on the Android unit test classpath).
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class ImageToPdfQualityTest {
 
     /** Minimal, valid, uncompressed-RGBA PNG writer (no external dependencies). */

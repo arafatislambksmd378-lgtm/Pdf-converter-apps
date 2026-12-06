@@ -43,7 +43,7 @@ abstract class BaseToolViewModel(
     protected val repository: DocumentRepository
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(ToolUiState())
+    protected val _state = MutableStateFlow(ToolUiState())
     val state: StateFlow<ToolUiState> = _state
 
     protected var cancellation = CancellationToken()
@@ -63,7 +63,7 @@ abstract class BaseToolViewModel(
         cancellation = CancellationToken()
     }
 
-    protected fun clearError() = _state.update { it.copy(error = null) }
+    fun clearError() = _state.update { it.copy(error = null) }
 
     /**
      * Runs [block] off the main thread with progress reporting and a guaranteed
@@ -99,7 +99,7 @@ abstract class BaseToolViewModel(
             } catch (e: OutOfMemoryError) {
                 _state.update { it.copy(busy = false, progress = null, error = AppError(com.arena.pdfcreator.core.AppErrorCode.OUT_OF_MEMORY, e.message, e)) }
             } catch (e: Throwable) {
-                val error = com.arena.pdfcreator.core.toAppError(e).let { mapped ->
+                val error = com.arena.pdfcreator.core.toAppErrorOf(e).let { mapped ->
                     AppError(mapped.code, e.message ?: mapped.detail, e)
                 }
                 _state.update { it.copy(busy = false, progress = null, error = error) }
@@ -111,6 +111,7 @@ abstract class BaseToolViewModel(
     }
 
     protected open fun keepHistory(): Boolean = true
+
 
     /** Copies a SAF PDF into app storage and returns its local file. */
     protected suspend fun importPdf(uri: Uri): File = withContext(Dispatchers.IO) {

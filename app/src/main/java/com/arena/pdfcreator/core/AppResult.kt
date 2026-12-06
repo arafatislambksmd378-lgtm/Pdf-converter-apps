@@ -45,8 +45,11 @@ inline fun <T> runCatchingApp(block: () -> T): AppResult<T> =
         AppResult.Failure(t.toAppError())
     }
 
-fun Throwable.toAppError(): AppError {
-    val mapped = when (this) {
+fun Throwable.toAppError(): AppError = toAppErrorOf(this)
+
+fun toAppErrorOf(t: Throwable): AppError {
+    val self = t
+    val mapped = when (self) {
         is java.io.FileNotFoundException -> AppErrorCode.FILE_NOT_FOUND
         is SecurityException -> AppErrorCode.FILE_NOT_READABLE
         is OutOfMemoryError -> AppErrorCode.OUT_OF_MEMORY
@@ -54,7 +57,7 @@ fun Throwable.toAppError(): AppError {
         is IllegalArgumentException -> AppErrorCode.UNSUPPORTED_FORMAT
         else -> AppErrorCode.UNKNOWN
     }
-    return AppError(mapped, this.message, this)
+    return AppError(mapped, self.message, self)
 }
 
 fun <T> AppResult<T>.getOrNull(): T? = (this as? AppResult.Success)?.value

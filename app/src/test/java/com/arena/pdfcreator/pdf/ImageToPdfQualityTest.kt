@@ -37,15 +37,15 @@ class ImageToPdfQualityTest {
             }
         }
         val compressed = ByteArrayOutputStream()
-        Deflater(Deflater.BEST_SPEED).use { deflater ->
-            deflater.setInput(raw.toByteArray())
-            deflater.finish()
-            val buffer = ByteArray(64 * 1024)
-            while (!deflater.finished()) {
-                val n = deflater.deflate(buffer)
-                if (n > 0) compressed.write(buffer, 0, n)
-            }
+        val deflater = Deflater(Deflater.BEST_SPEED)
+        deflater.setInput(raw.toByteArray())
+        deflater.finish()
+        val buffer = ByteArray(64 * 1024)
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buffer)
+            if (n > 0) compressed.write(buffer, 0, n)
         }
+        deflater.end()
 
         val out = ByteArrayOutputStream()
         out.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))

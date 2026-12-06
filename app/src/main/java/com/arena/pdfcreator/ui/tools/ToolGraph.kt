@@ -123,4 +123,19 @@ fun NavGraphBuilder.toolGraph(
             onOpenMetadata = { navController.navigate(Routes.RemoveMetadata) }
         )
     }
-  }
+    composable(Routes.PageOrganizer) { OrganizePagesScreen(strings, back, home) }
+    composable(Routes.InsertPages) { InsertPagesScreen(strings, back, home) }
+    composable(Routes.DuplicatePages) { DuplicatePagesScreen(strings, back, home) }
+    composable(Routes.PageSize) { PageSizeScreen(strings, back, home) }
+    composable(Routes.FlattenPdf) { FlattenScreen(strings, back, home) }
+    composable(Routes.Linearize) { LinearizeScreen(strings, back, home) }
+    composable(Routes.RemoveMetadata) { RemoveMetadataScreen(strings, back, home) }
+    composable(Routes.HeaderFooter) { HeaderFooterScreen(strings, back, home) }
+    composable(Routes.Crop) { CropScreen(strings, back, home) }
+    composable(Routes.AddText) { AddTextScreen(strings, back, home) }
+    composable(Routes.AddImage) { AddImageScreen(strings, back, home) }
+    composable(Routes.Bookmarks) { BookmarksScreen(strings, back, home) }
+    composable(Routes.Compare) { CompareScreen(strings, back, home) }
+    composable(Routes.FormFill) { FormFillScreen(strings, back, home) }
+    composable(Routes.Overlay) { OverlayScreen(strings, back, home) }
+}

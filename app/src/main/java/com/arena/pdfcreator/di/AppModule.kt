@@ -9,7 +9,10 @@ import com.arena.pdfcreator.database.PdfCreatorDatabase
 import com.arena.pdfcreator.datastore.SettingsRepository
 import com.arena.pdfcreator.domain.DocumentRepository
 import com.arena.pdfcreator.file.FileStore
+import com.arena.pdfcreator.pdf.BookmarkEngine
 import com.arena.pdfcreator.pdf.CompressEngine
+import com.arena.pdfcreator.pdf.FormEngine
+import com.arena.pdfcreator.pdf.OverlayEngine
 import com.arena.pdfcreator.pdf.EditEngine
 import com.arena.pdfcreator.pdf.ExtractEngine
 import com.arena.pdfcreator.pdf.ImageToPdfEngine
@@ -69,4 +72,7 @@ object AppModule {
     @Provides @Singleton fun provideSecurityEngine(): SecurityEngine = SecurityEngine()
     @Provides @Singleton fun provideExtractEngine(): ExtractEngine = ExtractEngine()
     @Provides @Singleton fun provideInspector(): PdfInspector = PdfInspector()
+    @Provides @Singleton fun provideBookmarkEngine(): BookmarkEngine = BookmarkEngine()
+    @Provides @Singleton fun provideOverlayEngine(): OverlayEngine = OverlayEngine()
+    @Provides @Singleton fun provideFormEngine(): FormEngine = FormEngine()
 }

@@ -88,10 +88,23 @@ jobs:
       - name: Test and lint summary (if any failures)
         if: failure()
         run: |
-          echo "=== unit test failures ==="
-          find app/build/test-results -name "*.xml" -exec grep -l "<failure" {} \; 2>/dev/null | head -20 | while read f; do
-            echo "--- $f"
-            grep -oE "<testcase name=\"[^\"]*\"|<failure[^>]*message=\"[^\"]{0,200}" "$f" | head -20
-          done
+          python3 - <<'PY'
+          import glob, re, xml.etree.ElementTree as ET
+          found = False
+          for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for case in root.iter('testcase'):
+                  for failure in list(case.findall('failure')) + list(case.findall('error')):
+                      found = True
+                      name = (case.get('classname') or '') + '.' + (case.get('name') or '')
+                      msg = (failure.get('message') or '') + ' :: ' + (failure.text or '')
+                      msg = msg.replace('\n', ' ')[:1200]
+                      print(f"::error title=Test failed::{name}: {msg}")
+          if not found:
+              print('::error::Unit tests or build failed without a parsable test result')
+          PY
           echo "=== lint errors ==="
-          grep -iE "^.*: (Error|Warning): " lint.log | head -30
+          grep -iE "^.*: (Error|Warning): " lint.log 2>/dev/null | head -30

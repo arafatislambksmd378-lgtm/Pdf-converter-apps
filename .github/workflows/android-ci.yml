@@ -68,6 +68,25 @@ jobs:
           tail -c 4000 build.log
           exit $STATUS
 
+      - name: Unit test summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          tests = failures = errors = skipped = 0
+          for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for suite in root.iter('testsuite'):
+                  tests += int(suite.get('tests', 0))
+                  failures += int(suite.get('failures', 0))
+                  errors += int(suite.get('errors', 0))
+                  skipped += int(suite.get('skipped', 0))
+          print(f"::notice title=Unit tests::{tests} tests, {failures} failures, {errors} errors, {skipped} skipped")
+          PY
+
       - name: Assemble release (unsigned)
         run: |
           set +e

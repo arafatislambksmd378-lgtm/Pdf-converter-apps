@@ -28,43 +28,68 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
       - name: Unit tests + assemble debug
-        run: ./gradlew --stacktrace :app:testDebugUnitTest :app:assembleDebug
+        run: |
+          set +e
+          chmod +x gradlew
+          ./gradlew --console=plain --stacktrace :app:testDebugUnitTest :app:assembleDebug > build.log 2>&1
+          STATUS=$?
+          python3 - <<'PY'
+          import re
+          lines = open('build.log', errors='replace').read().splitlines()
+          pat = re.compile(r'^(.*?\.(kt|java|xml|kts)):(\d+):(\d+)?:?\s*(error|e):?\s*(.*)$')
+          out = []
+          for ln in lines:
+              m = pat.match(ln.strip())
+              if m:
+                  out.append((m.group(1), m.group(3), m.group(6)))
+          if not out:
+              for ln in lines:
+                  s = ln.strip()
+                  if s.startswith('e: ') or 'FAILURE:' in s or 'What went wrong' in s or s.startswith('> ') and 'error' in s.lower():
+                      out.append(('<gradle>', '1', s[:900]))
+          seen = set()
+          n = 0
+          for f, l, msg in out:
+              key = (f, l, msg)
+              if key in seen:
+                  continue
+              seen.add(key)
+              n += 1
+              if n > 40:
+                  break
+              print(f"::error file={f},line={l}::{msg[:900]}")
+          if not out:
+              print('::error::Gradle failed with no parseable error lines')
+          PY
+          echo "--- tail of build log ---"
+          tail -c 4000 build.log
+          exit $STATUS
 
       - name: Assemble release (unsigned)
-        run: ./gradlew --stacktrace :app:assembleRelease
+        run: |
+          set +e
+          ./gradlew --console=plain :app:assembleRelease > release.log 2>&1
+          STATUS=$?
+          tail -c 2000 release.log
+          exit $STATUS
         continue-on-error: true
 
-      - name: Upload unit test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-reports
-          path: app/build/reports/tests/
-          if-no-files-found: ignore
-
-      - name: Upload APKs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk
-          path: app/build/outputs/apk/**/*.apk
-          if-no-files-found: ignore
-
-  lint:
-    name: Lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v3
-      - run: chmod +x gradlew
-      - run: ./gradlew --stacktrace :app:lintDebug
+      - name: Lint
+        run: |
+          set +e
+          ./gradlew --console=plain :app:lintDebug > lint.log 2>&1
+          tail -c 1500 lint.log
+          exit 0
         continue-on-error: true
+
+      - name: Test and lint summary (if any failures)
+        if: failure()
+        run: |
+          echo "=== unit test failures ==="
+          find app/build/test-results -name "*.xml" -exec grep -l "<failure" {} \; 2>/dev/null | head -20 | while read f; do
+            echo "--- $f"
+            grep -oE "<testcase name=\"[^\"]*\"|<failure[^>]*message=\"[^\"]{0,200}" "$f" | head -20
+          done
+          echo "=== lint errors ==="
+          grep -iE "^.*: (Error|Warning): " lint.log | head -30

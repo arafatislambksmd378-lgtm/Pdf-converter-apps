@@ -182,6 +182,17 @@ class EditEngine {
                 applyToPage(doc, doc.getPage(pageIndex), ops)
             }
 
+            // Watermarks are document wide: stamp every page with each watermark op.
+            val watermarks = request.operations.filter {
+                it is EditOperation.WatermarkText || it is EditOperation.WatermarkImage
+            }
+            if (watermarks.isNotEmpty()) {
+                for (index in 0 until pageCount) {
+                    cancellation.checkCancelled()
+                    applyToPage(doc, doc.getPage(index), watermarks)
+                }
+            }
+
             request.operations.filterIsInstance<EditOperation.PageNumbers>().forEach { pageNumbers ->
                 addPageNumbers(doc, pageNumbers)
             }

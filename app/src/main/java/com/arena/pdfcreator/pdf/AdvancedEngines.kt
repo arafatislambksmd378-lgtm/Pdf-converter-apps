@@ -52,8 +52,9 @@ class BookmarkEngine {
             val result = mutableListOf<Pair<String, Int>>()
             var child = outline.firstChild
             while (child != null) {
-                val page = child.findDestinationPage(doc)
-                result.add(child.title to page)
+                val page = runCatching { child.findDestinationPage(doc) }.getOrNull()
+                val pageIndex = if (page == null) 0 else doc.pages.toList().indexOfFirst { it.cosObject == page.cosObject }
+                result.add(child.title to pageIndex.coerceAtLeast(0))
                 child = child.nextSibling
             }
             return result
@@ -77,9 +78,9 @@ class OverlayEngine {
         val overlayDoc = PdfIo.open(top)
         try {
             val overlay = Overlay()
-            overlay.inputPDF = target
-            overlay.defaultOverlayPDF = overlayDoc
-            overlay.overlayPosition = Overlay.Position.FOREGROUND
+            overlay.setInputPDF(target)
+            overlay.setDefaultOverlayPDF(overlayDoc)
+            overlay.setOverlayPosition(Overlay.Position.FOREGROUND)
             progress.onProgress(ProcessingProgress(0, 1, "overlay"))
             val result = overlay.overlay(emptyMap())
             PdfIo.saveTo(result, output)
@@ -132,20 +133,19 @@ class FormEngine {
         try {
             val form: PDAcroForm = doc.documentCatalog.acroForm
                 ?: throw PdfFileException(com.arena.pdfcreator.core.AppErrorCode.NOT_SUPPORTED, "No form")
-            if (!form.isGenerateAppearances) form.isGenerateAppearances = true
             values.forEach { (name, value) ->
                 val field: PDField? = form.getField(name)
                 when (field) {
-                    is PDTextField -> field.value = value
-                    is PDCheckBox -> if (value.equals("true", true) || value == "1") field.check() else field.unCheck()
-                    is PDRadioButton -> if (value.equals("true", true) || value == "1") field.value = value
-                    is PDComboBox -> field.value = value
-                    is PDListBox -> field.value = value
+                    is PDTextField -> runCatching { field.value = value }
+                    is PDCheckBox -> runCatching {
+                        if (value.equals("true", true) || value == "1") field.check() else field.unCheck()
+                    }
+                    is PDComboBox -> runCatching { field.setValue(value) }
+                    is PDListBox -> runCatching { field.setValue(listOf(value)) }
                     else -> Unit
                 }
             }
-            val terminal: List<PDTerminalField> = form.fieldTree.filterIsInstance<PDTerminalField>()
-            terminal.forEach { runCatching { it.constructAppearances() } }
+            runCatching { form.refreshAppearances() }
             PdfIo.saveTo(doc, output)
             return PdfOperationResult(listOf(output), doc.numberOfPages, input.length(), output.length())
         } finally {

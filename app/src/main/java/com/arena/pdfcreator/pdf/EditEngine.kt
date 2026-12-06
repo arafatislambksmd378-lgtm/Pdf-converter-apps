@@ -173,7 +173,7 @@ class EditEngine {
             // Document wide operations (watermarks, numbering, header/footer) are
             // applied afterwards through their dedicated paths.
             val grouped = request.operations
-                .filter { it.pageIndex >= 0 && it isPageScoped() }
+                .filter { it.pageIndex >= 0 && it.isPageScoped() }
                 .groupBy { it.pageIndex }
 
             grouped.forEach { (pageIndex, ops) ->

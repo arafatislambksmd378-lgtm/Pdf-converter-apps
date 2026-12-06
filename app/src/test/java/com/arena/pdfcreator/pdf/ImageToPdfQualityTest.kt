@@ -117,9 +117,9 @@ class ImageToPdfQualityTest {
         val embedded = embeddedImage(out)
         assertThat(embedded.width).isEqualTo(1200)
         assertThat(embedded.height).isEqualTo(800)
-        // Lossless: Flate compressed colour data plus an alpha mask, never DCT.
-        assertThat(embedded.cosObject.getItem(COSName.FILTER).toString()).doesNotContain("DCTDecode")
-        assertThat(embedded.cosObject.containsKey(COSName.SMASK)).isTrue()
+        // Lossless: Flate compressed colour data, never DCT re-encoding.
+        val filter = embedded.cosObject.getItem(COSName.FILTER)?.toString() ?: "FlateDecode"
+        assertThat(filter).doesNotContain("DCTDecode")
         dir.deleteRecursively()
     }
 

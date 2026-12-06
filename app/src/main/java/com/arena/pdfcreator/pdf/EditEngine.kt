@@ -169,8 +169,11 @@ class EditEngine {
         val doc = PdfIo.open(request.input)
         try {
             val pageCount = doc.numberOfPages
+            // Only operations that target a concrete page are grouped by page.
+            // Document wide operations (watermarks, numbering, header/footer) are
+            // applied afterwards through their dedicated paths.
             val grouped = request.operations
-                .filter { it !is EditOperation.PageNumbers && it !is EditOperation.HeaderFooter }
+                .filter { it.pageIndex >= 0 && it isPageScoped() }
                 .groupBy { it.pageIndex }
 
             grouped.forEach { (pageIndex, ops) ->
@@ -198,6 +201,20 @@ class EditEngine {
         } finally {
             runCatching { doc.close() }
         }
+    }
+
+    private fun EditOperation.isPageScoped(): Boolean = when (this) {
+        is EditOperation.Text,
+        is EditOperation.Image,
+        is EditOperation.Rectangle,
+        is EditOperation.Line,
+        is EditOperation.Highlight,
+        is EditOperation.Signature,
+        is EditOperation.Redaction -> true
+        is EditOperation.WatermarkText,
+        is EditOperation.WatermarkImage,
+        is EditOperation.PageNumbers,
+        is EditOperation.HeaderFooter -> false
     }
 
     private fun applyToPage(doc: PDDocument, page: PDPage, ops: List<EditOperation>) {

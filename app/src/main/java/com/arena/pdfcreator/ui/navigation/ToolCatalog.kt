@@ -18,22 +18,18 @@ import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LinearScale
-import androidx.compose.material.icons.filled.Lines
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Matrix
 import androidx.compose.material.icons.filled.Merge
 import androidx.compose.material.icons.filled.Pageview
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Signature
 import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Water
 import androidx.compose.material.icons.filled.Wysiwyg
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -102,10 +98,10 @@ object ToolCatalog {
         // Edit
         Tool("add_text", Routes.AddText, "tool_add_text", Icons.Filled.TextFields, AccentEdit, ToolCategory.EDIT),
         Tool("add_image", Routes.AddImage, "tool_add_image", Icons.Filled.Pageview, AccentEdit, ToolCategory.EDIT),
-        Tool("watermark", Routes.Watermark, "tool_watermark", Icons.Filled.Water, AccentEdit, ToolCategory.EDIT),
-        Tool("sign", Routes.SignPdf, "tool_sign", Icons.Filled.Signature, AccentEdit, ToolCategory.EDIT),
+        Tool("watermark", Routes.Watermark, "tool_watermark", Icons.Filled.Opacity, AccentEdit, ToolCategory.EDIT),
+        Tool("sign", Routes.SignPdf, "tool_sign", Icons.Filled.Draw, AccentEdit, ToolCategory.EDIT),
         Tool("page_numbers", Routes.PageNumbers, "tool_page_numbers", Icons.Filled.FormatListNumbered, AccentEdit, ToolCategory.EDIT),
-        Tool("header_footer", Routes.HeaderFooter, "tool_header_footer", Icons.Filled.Lines, AccentEdit, ToolCategory.EDIT),
+        Tool("header_footer", Routes.HeaderFooter, "tool_header_footer", Icons.Filled.Notes, AccentEdit, ToolCategory.EDIT),
         Tool("redact", Routes.Redact, "tool_redact", Icons.Filled.AutoFixHigh, AccentEdit, ToolCategory.EDIT),
 
         // Convert
@@ -123,7 +119,7 @@ object ToolCatalog {
         Tool("bookmarks", Routes.Bookmarks, "tool_bookmarks", Icons.Filled.Bookmarks, AccentMetadata, ToolCategory.ADVANCED),
         Tool("compare", Routes.Compare, "tool_compare", Icons.Filled.Compare, AccentMetadata, ToolCategory.ADVANCED),
         Tool("linearize", Routes.Linearize, "tool_linearize", Icons.Filled.LinearScale, AccentCompress, ToolCategory.ADVANCED),
-        Tool("form_fill", Routes.FormFill, "tool_form_fill", Icons.Filled.Matrix, AccentOrganize, ToolCategory.ADVANCED),
+        Tool("form_fill", Routes.FormFill, "tool_form_fill", Icons.Filled.TableChart, AccentOrganize, ToolCategory.ADVANCED),
         Tool("overlay", Routes.Overlay, "tool_overlay", Icons.Filled.ContentCopy, AccentOrganize, ToolCategory.ADVANCED),
         Tool("crop", Routes.Crop, "tool_crop", Icons.Filled.Crop, AccentEdit, ToolCategory.EDIT),
         Tool("page_size", Routes.PageSize, "tool_page_size", Icons.Filled.AspectRatio, AccentOrganize, ToolCategory.ORGANIZE),

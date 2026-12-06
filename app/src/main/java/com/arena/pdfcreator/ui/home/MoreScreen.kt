@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -117,8 +119,8 @@ fun ToolDirectoryScreen(
                             androidx.compose.foundation.layout.Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .androidxClip(RoundedCornerShape(12.dp))
-                                    .androidxBackground(tool.accent.copy(alpha = 0.12f)),
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(tool.accent.copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(tool.icon, contentDescription = null, tint = tool.accent, modifier = Modifier.size(22.dp))
@@ -146,5 +148,3 @@ fun ToolDirectoryScreen(
     }
 }
 
-private fun Modifier.androidxClip(shape: androidx.compose.ui.graphics.Shape) = androidx.compose.ui.draw.clip(this, shape)
-private fun Modifier.androidxBackground(color: androidx.compose.ui.graphics.Color) = androidx.compose.foundation.background(this, color)

@@ -31,14 +31,17 @@ object PageRedactor {
 
     fun redact(doc: PDDocument, page: PDPage, x: Float, y: Float, w: Float, h: Float) {
         val rect = Rect(x, y, x + w, y + h)
-        val contents = page.contents
-        val kept: List<Any> = if (contents != null) {
-            filterTokens(PDFStreamParser(contents).parse(), rect)
-        } else {
+        // Parse the page content (handles single streams and content arrays).
+        val tokens = try {
+            PDFStreamParser(page.contents).parse()
+        } catch (e: Exception) {
             emptyList()
         }
-        // OVERWRITE mode replaces the page content stream entirely: nothing that
-        // intersected the redaction rectangle remains in the file.
+        val kept = filterTokens(tokens, rect)
+        val serialized = serialize(kept)
+
+        // OVERWRITE mode replaces the complete content stream with a fresh one, so
+        // the removed operators are no longer present anywhere in the file.
         PDPageContentStream(
             doc,
             page,
@@ -46,7 +49,7 @@ object PageRedactor {
             true,
             false
         ).use { cs ->
-            if (kept.isNotEmpty()) cs.appendRawCommands(serialize(kept))
+            if (serialized.isNotBlank()) cs.appendRawCommands(serialized)
             cs.setNonStrokingColor(0f, 0f, 0f)
             cs.addRect(x, y, w, h)
             cs.fill()

@@ -2,7 +2,6 @@ package com.arena.pdfcreator.ui.navigation
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -23,7 +22,6 @@ import com.arena.pdfcreator.ui.settings.LanguageScreen
 import com.arena.pdfcreator.ui.settings.PrivacyScreen
 import com.arena.pdfcreator.ui.settings.SettingsScreen
 import com.arena.pdfcreator.ui.shell.BottomBar
-import com.arena.pdfcreator.ui.tools.ToolRoute
 
 @Composable
 fun AppNavHost(
@@ -170,5 +168,3 @@ fun AppNavHost(
 @Composable
 private fun <T> kotlinx.coroutines.flow.StateFlow<T>.collectAsStateSafe(): T =
     androidx.compose.runtime.collectAsState(this, this.value).value
-
-private val androidx.lifecycle.LifecycleOwner.composeState: Unit get() = Unit

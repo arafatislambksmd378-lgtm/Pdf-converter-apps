@@ -152,8 +152,20 @@ class EditEngine {
         request: Request,
         progress: ProgressListener = ProgressListener { },
         cancellation: CancellationToken = CancellationToken()
+    ): PdfOperationResult = applyNumbered(request, null, null, progress, cancellation)
+
+    /**
+     * Same as [apply] but additionally stamps page numbers using [template]
+     * (supports %d and {total}) and reports progress per page.
+     */
+    fun applyNumbered(
+        request: Request,
+        numbers: EditOperation.PageNumbers?,
+        template: String? = null,
+        progress: ProgressListener = ProgressListener { },
+        cancellation: CancellationToken = CancellationToken()
     ): PdfOperationResult {
-        require(request.operations.isNotEmpty()) { "No edits to apply" }
+        require(request.operations.isNotEmpty() || numbers != null) { "No edits to apply" }
         val doc = PdfIo.open(request.input)
         try {
             val pageCount = doc.numberOfPages
@@ -167,9 +179,10 @@ class EditEngine {
                 applyToPage(doc, doc.getPage(pageIndex), ops)
             }
 
-            request.operations.filterIsInstance<EditOperation.PageNumbers>().forEach { numbers ->
-                addPageNumbers(doc, numbers)
+            request.operations.filterIsInstance<EditOperation.PageNumbers>().forEach { pageNumbers ->
+                addPageNumbers(doc, pageNumbers)
             }
+            numbers?.let { addPageNumbers(doc, it, template) }
             request.operations.filterIsInstance<EditOperation.HeaderFooter>().forEach { hf ->
                 addHeaderFooter(doc, hf)
             }
@@ -338,11 +351,14 @@ class EditEngine {
         }
     }
 
-    private fun addPageNumbers(doc: PDDocument, op: EditOperation.PageNumbers) {
+    private fun addPageNumbers(doc: PDDocument, op: EditOperation.PageNumbers, template: String? = null) {
         doc.pages.forEachIndexed { index, page ->
             if (op.skipFirstPage && index == 0) return@forEachIndexed
-            val label = op.format.replace("%d", (op.startNumber + index).toString())
-                .let { if (it == op.format || !it.contains("%")) it else String.format(op.format, op.startNumber + index) }
+            val number = op.startNumber + index
+            val pattern = template ?: op.format
+            val label = pattern
+                .replace("{total}", doc.numberOfPages.toString())
+                .replace("%d", number.toString())
             val font = PDType1Font.HELVETICA
             val textWidth = runCatching { font.getStringWidth(label) / 1000f * op.fontSize }.getOrDefault(0f)
             val box = page.mediaBox

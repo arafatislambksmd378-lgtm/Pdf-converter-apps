@@ -88,7 +88,7 @@ fun EditPdfScreen(
     onOpenTool: (String) -> Unit,
     viewModel: EditHubViewModel = hiltViewModel()
 ) {
-    val documents by viewModel.documents.collectAsState()
+    val documents by viewModel.documents.collectAsState(initial = emptyList())
     val pick = rememberPdfPicker { uri ->
         viewModel.importAndOpen(uri) { docId -> onOpenWorkspace(docId) }
     }

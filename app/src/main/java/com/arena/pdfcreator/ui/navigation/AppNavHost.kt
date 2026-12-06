@@ -23,6 +23,7 @@ import com.arena.pdfcreator.ui.settings.LanguageScreen
 import com.arena.pdfcreator.ui.settings.PrivacyScreen
 import com.arena.pdfcreator.ui.settings.SettingsScreen
 import com.arena.pdfcreator.ui.shell.BottomBar
+import com.arena.pdfcreator.ui.tools.toolGraph
 
 @Composable
 fun AppNavHost(

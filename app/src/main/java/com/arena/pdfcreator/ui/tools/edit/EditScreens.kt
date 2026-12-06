@@ -376,8 +376,9 @@ private fun AddTextQuickBox(onAdd: (String, Float) -> Unit) {
     }
 }
 
+@Composable
 private fun Modifier.verticalScrollCompat(): Modifier =
-    this.then(androidx.compose.foundation.verticalScroll(androidx.compose.foundation.rememberScrollState()))
+    this.then(androidx.compose.foundation.verticalScroll(androidx.compose.foundation.rememberScrollState(initial = 0)))
 
 // ---------------------------------------------------------------- watermark etc.
 

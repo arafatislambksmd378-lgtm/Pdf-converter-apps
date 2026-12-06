@@ -180,6 +180,22 @@ class PageOpsViewModel @Inject constructor(
         )
     }
 
+    fun normalizeToA4() {
+        val input = _input.value ?: return
+        runTool(
+            toolId = "page_size",
+            summary = input.displayName,
+            block = {
+                val output = fileStore.newDocumentPath("${input.displayName.substringBeforeLast('.')}_a4")
+                com.arena.pdfcreator.pdf.PageNormalizer.toA4(input.local, output)
+            },
+            onSuccess = { result ->
+                val (published, id) = publish(result.primary, "page_size")
+                ToolResult(listOf(published.absolutePath), result.pageCount, result.originalSizeBytes, published.length(), id)
+            }
+        )
+    }
+
     fun extractRange() {
         val input = _input.value ?: return
         val pages = runCatching { PageRange.parse(_rangeSpec.value, input.pageCount) }.getOrDefault(emptyList())
@@ -406,7 +422,7 @@ fun PageSizeScreen(
         onHome = onHome,
         actionLabel = "Normalize to A4",
         actionEnabled = input != null && !tool.busy,
-        onAction = { viewModel.normalizeToA4() }
+        onAction = viewModel::normalizeToA4
     ) {
         PdfPickerCard(input, strings, pick, viewModel::clearInput)
         InfoNote("Rewrites every page onto an A4 media box while keeping its content intact. Content is clipped, never resampled.")
@@ -473,18 +489,3 @@ private fun PageGrid(
     }
 }
 
-private fun PageOpsViewModel.normalizeToA4() {
-    val input = input.value ?: return
-    runTool(
-        toolId = "page_size",
-        summary = input.displayName,
-        block = {
-            val output = fileStore.newDocumentPath("${input.displayName.substringBeforeLast('.')}_a4")
-            com.arena.pdfcreator.pdf.PageNormalizer.toA4(input.local, output)
-        },
-        onSuccess = { result ->
-            val (published, id) = publish(result.primary, "page_size")
-            ToolResult(listOf(published.absolutePath), result.pageCount, result.originalSizeBytes, published.length(), id)
-        }
-    )
-}

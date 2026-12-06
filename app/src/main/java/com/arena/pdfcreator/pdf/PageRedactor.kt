@@ -43,7 +43,6 @@ object PageRedactor {
             doc,
             page,
             PDPageContentStream.AppendMode.OVERWRITE,
-            true,
             true
         ).use { cs ->
             if (kept.isNotEmpty()) cs.appendRawCommands(serialize(kept))

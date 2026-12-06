@@ -203,7 +203,6 @@ class EditEngine {
             doc,
             page,
             PDPageContentStream.AppendMode.APPEND,
-            true,
             true
         ).use { cs ->
             others.forEach { op ->
@@ -330,7 +329,7 @@ class EditEngine {
             PageRedactor.redact(doc, page, x, y, w, h)
         } catch (e: Exception) {
             // Fallback: at minimum paint fully opaque so no content is visible.
-            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true).use { cs ->
                 cs.setNonStrokingColor(0f, 0f, 0f)
                 cs.addRect(x, y, w, h)
                 cs.fill()
@@ -353,7 +352,7 @@ class EditEngine {
                 EditOperation.PageNumbers.Position.TOP_CENTER -> (box.width - textWidth) / 2f to box.height - op.margin - op.fontSize
                 EditOperation.PageNumbers.Position.TOP_RIGHT -> box.width - textWidth - op.margin to box.height - op.margin - op.fontSize
             }
-            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true).use { cs ->
                 cs.beginText()
                 cs.setFont(font, op.fontSize)
                 cs.setNonStrokingColor(op.colorArgb.red(), op.colorArgb.green(), op.colorArgb.blue())
@@ -368,7 +367,7 @@ class EditEngine {
         val font = PDType1Font.HELVETICA
         doc.pages.forEach { page ->
             val box = page.mediaBox
-            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true).use { cs ->
                 cs.setFont(font, op.fontSize)
                 cs.setNonStrokingColor(op.colorArgb.red(), op.colorArgb.green(), op.colorArgb.blue())
                 if (op.header.isNotBlank()) {

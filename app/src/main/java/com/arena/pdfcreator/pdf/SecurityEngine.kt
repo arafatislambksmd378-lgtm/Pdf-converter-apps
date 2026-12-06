@@ -34,22 +34,14 @@ class SecurityEngine {
         val doc = PdfIo.open(request.input, password)
         try {
             val permission = AccessPermission().apply {
-                if (request.options.allowPrinting) {
-                    canPrint()
-                    canPrintDegraded()
-                } else {
-                    cannotPrint()
-                }
-                if (request.options.allowCopying) canExtractContent() else cannotExtractContent()
-                if (request.options.allowEditing) {
-                    canModify()
-                    canModifyAnnotations()
-                    canFillInForm()
-                } else {
-                    cannotModify()
-                    cannotModifyAnnotations()
-                    cannotFillInForm()
-                }
+                setCanPrint(request.options.allowPrinting)
+                setCanPrintDegraded(request.options.allowPrinting)
+                setCanExtractContent(request.options.allowCopying)
+                setCanExtractForAccessibility(true)
+                setCanModify(request.options.allowEditing)
+                setCanModifyAnnotations(request.options.allowEditing)
+                setCanFillInForm(request.options.allowEditing)
+                setCanAssembleDocument(request.options.allowEditing)
             }
             val policy = StandardProtectionPolicy(
                 request.options.ownerPassword.ifBlank { request.options.userPassword },

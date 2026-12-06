@@ -174,4 +174,11 @@ object ImageCodec {
     }
 
     fun transparentColor(): Int = Color.TRANSPARENT
+
+    /** Pure-Java container sniffing, unit testable without Android runtime. */
+    fun looksLikePngForTests(bytes: ByteArray): Boolean =
+        bytes.size > 8 && bytes.copyOfRange(0, 8).contentEquals(PNG_MAGIC)
+
+    fun looksLikeJpegForTests(bytes: ByteArray): Boolean =
+        bytes.size > 3 && bytes.copyOfRange(0, 3).contentEquals(JPEG_MAGIC)
 }

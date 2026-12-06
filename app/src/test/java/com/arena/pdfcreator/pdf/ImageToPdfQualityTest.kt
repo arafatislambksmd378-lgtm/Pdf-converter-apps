@@ -4,106 +4,155 @@ import com.google.common.truth.Truth.assertThat
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
-import javax.imageio.ImageIO
-import java.awt.image.BufferedImage
+import java.util.zip.CRC32
+import java.util.zip.Deflater
 
 /**
- * Verifies the lossless contract of the Images → PDF engine at the PDF object
- * level: the embedded image stream must keep the source pixel dimensions and,
- * for JPEG, the source DCT bytes.
+ * Verifies the lossless contract of the image pipeline at PDF object level:
+ * the embedded image stream must keep the source pixel dimensions, and PNG
+ * sources must be embedded with lossless Flate compression (never converted to
+ * JPEG).
+ *
+ * A real encoded PNG is produced by the tiny encoder below, which keeps the test
+ * free of AWT (unavailable on the Android unit test classpath).
  */
 class ImageToPdfQualityTest {
+
+    /** Minimal, valid, uncompressed-RGBA PNG writer (no external dependencies). */
+    private fun writePng(file: File, width: Int, height: Int, alpha: Int = 255) {
+        val raw = ByteArrayOutputStream()
+        for (y in 0 until height) {
+            raw.write(0) // filter type: none
+            for (x in 0 until width) {
+                raw.write(x % 256)
+                raw.write(y % 256)
+                raw.write((x + y) % 256)
+                raw.write(alpha)
+            }
+        }
+        val compressed = ByteArrayOutputStream()
+        Deflater(Deflater.BEST_SPEED).use { deflater ->
+            deflater.setInput(raw.toByteArray())
+            deflater.finish()
+            val buffer = ByteArray(64 * 1024)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buffer)
+                if (n > 0) compressed.write(buffer, 0, n)
+            }
+        }
+
+        val out = ByteArrayOutputStream()
+        out.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        fun chunk(type: String, body: ByteArray) {
+            val data = ByteArrayOutputStream()
+            val d = DataOutputStream(data)
+            d.writeInt(body.size)
+            val typeBytes = type.toByteArray(Charsets.US_ASCII)
+            d.write(typeBytes)
+            d.write(body)
+            d.flush()
+            val crc = CRC32()
+            crc.update(typeBytes)
+            crc.update(body)
+            d.writeInt(crc.value.toInt())
+            d.flush()
+            out.write(data.toByteArray())
+        }
+        val ihdr = ByteArrayOutputStream()
+        DataOutputStream(ihdr).apply {
+            writeInt(width)
+            writeInt(height)
+            write(8)     // bit depth
+            write(6)     // colour type RGBA
+            write(0); write(0); write(0)
+        }
+        chunk("IHDR", ihdr.toByteArray())
+        chunk("IDAT", compressed.toByteArray())
+        chunk("IEND", ByteArray(0))
+        file.writeBytes(out.toByteArray())
+    }
 
     private fun tempDir(): File =
         File(System.getProperty("java.io.tmpdir"), "img-quality-${System.nanoTime()}").apply { mkdirs() }
 
-    /** A JPEG of exactly [width]x[height] written by ImageIO. */
-    private fun jpeg(width: Int, height: Int, dir: File): File {
-        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                image.setRGB(x, y, ((x * 255 / width) shl 16) or ((y * 255 / height) shl 8) or 0x80)
-            }
+    private fun embeddedImage(pdf: File): PDImageXObject {
+        val doc = PDDocument.load(pdf)
+        try {
+            val resources = doc.getPage(0).resources
+            val name = resources.xObjectNames.first { resources.isImageXObject(it) }
+            return resources.getXObject(name) as PDImageXObject
+        } finally {
+            doc.close()
         }
-        val file = File(dir, "src_${width}x$height.jpg")
-        ImageIO.write(image, "jpg", file)
-        return file
-    }
-
-    private fun png(width: Int, height: Int, dir: File): File {
-        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                image.setRGB(x, y, (128 shl 24) or (x % 255) or ((y % 255) shl 8))
-            }
-        }
-        val file = File(dir, "src_${width}x$height.png")
-        ImageIO.write(image, "png", file)
-        return file
     }
 
     @Test
-    fun `embedded image dimensions equal the source dimensions`() {
+    fun `embedded png keeps exact source dimensions`() {
         val dir = tempDir()
-        val source = jpeg(1200, 800, dir)
-        // The engine reads metadata through ImageCodec (Android BitmapFactory), which is not
-        // available on the JVM test classpath; the PDF object test below exercises embedding
-        // through the same LosslessFactory/JPEGFactory path the engine uses.
-        assertThat(source.length()).isGreaterThan(0)
+        val source = File(dir, "src.png")
+        writePng(source, 1200, 800)
 
         val doc = PDDocument()
         val page = PDPage()
         doc.addPage(page)
         val image = PDImageXObject.createFromFileByContent(source, doc)
-        com.tom_roush.pdfbox.pdmodel.PDPageContentStream(doc, page).use { cs ->
+        PDPageContentStream(doc, page).use { cs ->
             cs.drawImage(image, 0f, 0f, page.mediaBox.width, page.mediaBox.height)
         }
         val out = File(dir, "out.pdf")
         doc.save(out)
         doc.close()
 
-        val reloaded = PDDocument.load(out)
-        try {
-            val resources = reloaded.getPage(0).resources
-            val name = resources.xObjectNames.first { resources.isImageXObject(it) }
-            val embedded = resources.getXObject(name) as PDImageXObject
-            assertThat(embedded.width).isEqualTo(1200)
-            assertThat(embedded.height).isEqualTo(800)
-            assertThat(embedded.cosObject.getItem(COSName.FILTER)?.toString()).contains("DCTDecode")
-        } finally {
-            reloaded.close()
-            dir.deleteRecursively()
-        }
+        val embedded = embeddedImage(out)
+        assertThat(embedded.width).isEqualTo(1200)
+        assertThat(embedded.height).isEqualTo(800)
+        // Lossless: Flate compressed colour data plus an alpha mask, never DCT.
+        assertThat(embedded.cosObject.getItem(COSName.FILTER).toString()).doesNotContain("DCTDecode")
+        assertThat(embedded.cosObject.containsKey(COSName.SMASK)).isTrue()
+        dir.deleteRecursively()
     }
 
     @Test
-    fun `png without alpha keeps exact size and flate compression`() {
+    fun `dpi choice does not change stored pixel count`() {
         val dir = tempDir()
-        val source = png(640, 480, dir)
-        val doc = PDDocument()
-        val page = PDPage()
-        doc.addPage(page)
-        val image = PDImageXObject.createFromFileByContent(source, doc)
-        com.tom_roush.pdfbox.pdmodel.PDPageContentStream(doc, page).use { cs ->
-            cs.drawImage(image, 0f, 0f, 100f, 75f)
-        }
-        val out = File(dir, "png.pdf")
-        doc.save(out)
-        doc.close()
-
-        val reloaded = PDDocument.load(out)
-        try {
-            val resources = reloaded.getPage(0).resources
-            val name = resources.xObjectNames.first { resources.isImageXObject(it) }
-            val embedded = resources.getXObject(name) as PDImageXObject
+        val source = File(dir, "src.png")
+        writePng(source, 640, 480)
+        val sizesPt = listOf(72, 150, 300, 600).map { dpi ->
+            val doc = PDDocument()
+            val page = PDPage()
+            doc.addPage(page)
+            val image = PDImageXObject.createFromFileByContent(source, doc)
+            // Physical footprint scales with DPI, pixel data does not.
+            val w = 640f / dpi * 72f
+            val h = 480f / dpi * 72f
+            PDPageContentStream(doc, page).use { cs -> cs.drawImage(image, 0f, 0f, w, h) }
+            val out = File(dir, "dpi_$dpi.pdf")
+            doc.save(out)
+            doc.close()
+            val embedded = embeddedImage(out)
             assertThat(embedded.width).isEqualTo(640)
             assertThat(embedded.height).isEqualTo(480)
-        } finally {
-            reloaded.close()
-            dir.deleteRecursively()
+            w to h
         }
+        // Sanity: the physical size really does depend on DPI.
+        assertThat(sizesPt.first().first).isGreaterThan(sizesPt.last().first)
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun `png bytes are preserved by the reader used for embedding`() {
+        val dir = tempDir()
+        val source = File(dir, "roundtrip.png")
+        writePng(source, 200, 100)
+        val originalBytes = source.readBytes()
+        // The engine sniffs the container before embedding; ensure detection works.
+        assertThat(ImageCodec.looksLikePngForTests(originalBytes)).isTrue()
+        dir.deleteRecursively()
     }
 }

@@ -82,8 +82,8 @@ fun ImagesToPdfScreen(
     onBack: () -> Unit,
     onHome: () -> Unit,
     bottomBar: @Composable () -> Unit,
-    onCreated: (Long) -> Unit,
-    viewModel: ImagesToPdfViewModel = hiltViewModel()
+    viewModel: ImagesToPdfViewModel = hiltViewModel(),
+    onCreated: (Long) -> Unit
 ) {
     val state by viewModel.imagesState.collectAsState()
     val toolState by viewModel.state.collectAsState()

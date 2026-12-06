@@ -13,7 +13,11 @@ import com.arena.pdfcreator.ui.navigation.Routes
 import com.arena.pdfcreator.ui.tools.create.ImagesToPdfScreen
 import com.arena.pdfcreator.ui.tools.create.ImagesToPdfSuccessScreen
 import com.arena.pdfcreator.ui.tools.create.TextToPdfScreen
+import com.arena.pdfcreator.ui.tools.edit.AddImageScreen
+import com.arena.pdfcreator.ui.tools.edit.AddTextScreen
+import com.arena.pdfcreator.ui.tools.edit.CropScreen
 import com.arena.pdfcreator.ui.tools.edit.EditPdfScreen
+import com.arena.pdfcreator.ui.tools.edit.HeaderFooterScreen
 import com.arena.pdfcreator.ui.tools.edit.EditWorkspaceScreen
 import com.arena.pdfcreator.ui.tools.edit.PageNumbersScreen
 import com.arena.pdfcreator.ui.tools.edit.RedactScreen
@@ -21,6 +25,9 @@ import com.arena.pdfcreator.ui.tools.edit.SignPdfScreen
 import com.arena.pdfcreator.ui.tools.edit.WatermarkScreen
 import com.arena.pdfcreator.ui.tools.organize.MergePdfScreen
 import com.arena.pdfcreator.ui.tools.organize.OrganizePagesScreen
+import com.arena.pdfcreator.ui.tools.organize.DuplicatePagesScreen
+import com.arena.pdfcreator.ui.tools.organize.InsertPagesScreen
+import com.arena.pdfcreator.ui.tools.organize.PageSizeScreen
 import com.arena.pdfcreator.ui.tools.organize.RotatePagesScreen
 import com.arena.pdfcreator.ui.tools.organize.SplitPdfScreen
 import com.arena.pdfcreator.ui.tools.optimize.CompressPdfScreen
@@ -31,8 +38,14 @@ import com.arena.pdfcreator.ui.tools.convert.ExtractImagesScreen
 import com.arena.pdfcreator.ui.tools.security.MetadataScreen
 import com.arena.pdfcreator.ui.tools.security.ProtectPdfScreen
 import com.arena.pdfcreator.ui.tools.security.UnlockPdfScreen
+import com.arena.pdfcreator.ui.tools.advanced.BookmarksScreen
+import com.arena.pdfcreator.ui.tools.advanced.CompareScreen
+import com.arena.pdfcreator.ui.tools.advanced.FlattenScreen
+import com.arena.pdfcreator.ui.tools.advanced.FormFillScreen
+import com.arena.pdfcreator.ui.tools.advanced.LinearizeScreen
+import com.arena.pdfcreator.ui.tools.advanced.OverlayScreen
 import com.arena.pdfcreator.ui.tools.advanced.PdfInfoScreen
-import com.arena.pdfcreator.ui.tools.advanced.GenericToolScreen
+import com.arena.pdfcreator.ui.tools.advanced.RemoveMetadataScreen
 
 fun NavGraphBuilder.toolGraph(
     navController: NavHostController,
@@ -44,9 +57,13 @@ fun NavGraphBuilder.toolGraph(
     val back: () -> Unit = { navController.popBackStack() }
 
     composable(Routes.ImagesToPdf) {
-        ImagesToPdfScreen(strings, back, home, bottomBar) { docId ->
-            navController.navigate(Routes.imagesToPdfSuccess(docId))
-        }
+        ImagesToPdfScreen(
+            strings = strings,
+            onBack = back,
+            onHome = home,
+            bottomBar = bottomBar,
+            onCreated = { docId -> navController.navigate(Routes.imagesToPdfSuccess(docId)) }
+        )
     }
     composable(
         Routes.ImagesToPdfSuccess,
@@ -106,5 +123,4 @@ fun NavGraphBuilder.toolGraph(
             onOpenMetadata = { navController.navigate(Routes.RemoveMetadata) }
         )
     }
-      composable(Routes.Overlay) { GenericToolScreen("Overlay PDFs", strings, back, home, "Overlay pages of two documents onto each other is available through Merge with transparency unsupported.") }
-}
+  }

@@ -32,8 +32,10 @@ object PageRedactor {
     fun redact(doc: PDDocument, page: PDPage, x: Float, y: Float, w: Float, h: Float) {
         val rect = Rect(x, y, x + w, y + h)
         // Parse the page content (handles single streams and content arrays).
-        val tokens = try {
-            PDFStreamParser(page).parse()
+        val tokens: List<Any> = try {
+            @Suppress("UNCHECKED_CAST")
+            val parsed = PDFStreamParser(page).parse() as? List<Any>
+            parsed ?: emptyList()
         } catch (e: Exception) {
             emptyList()
         }

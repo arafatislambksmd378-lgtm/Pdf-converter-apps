@@ -168,4 +168,4 @@ fun AppNavHost(
 
 @Composable
 private fun <T> kotlinx.coroutines.flow.StateFlow<T>.collectAsStateSafe(): T =
-    androidx.compose.runtime.collectAsState(this, this.value).value
+    this.collectAsState().value

@@ -203,6 +203,7 @@ class EditEngine {
             doc,
             page,
             PDPageContentStream.AppendMode.APPEND,
+            true,
             true
         ).use { cs ->
             others.forEach { op ->

@@ -43,7 +43,8 @@ object PageRedactor {
             doc,
             page,
             PDPageContentStream.AppendMode.OVERWRITE,
-            true
+            true,
+            false
         ).use { cs ->
             if (kept.isNotEmpty()) cs.appendRawCommands(serialize(kept))
             cs.setNonStrokingColor(0f, 0f, 0f)

@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewModelScope as vmScope
 import com.arena.pdfcreator.core.pdf.PageSizeMm
 import com.arena.pdfcreator.core.pdf.PdfOperationResult
 import com.arena.pdfcreator.domain.DocumentRepository
@@ -45,6 +46,7 @@ import com.arena.pdfcreator.ui.tools.ToolResult
 import com.arena.pdfcreator.ui.tools.ToolScreenLayout
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update

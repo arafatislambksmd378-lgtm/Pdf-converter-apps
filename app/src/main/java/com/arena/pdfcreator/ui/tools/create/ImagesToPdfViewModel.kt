@@ -47,13 +47,13 @@ class ImagesToPdfViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository
 ) : BaseToolViewModel(fileStore, repository) {
 
-    private val _state = MutableStateFlow(ImagesToPdfState())
-    val imagesState: StateFlow<ImagesToPdfState> = _state
+    private val _images = MutableStateFlow(ImagesToPdfState())
+    val imagesState: StateFlow<ImagesToPdfState> = _images
 
     init {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
-                _state.update { current ->
+                _images.update { current ->
                     current.copy(
                         options = current.options.copy(
                             pageSize = PageSizeMm.fromLabel(settings.defaultPageSize) ?: PageSizeMm.A4,
@@ -69,7 +69,7 @@ class ImagesToPdfViewModel @Inject constructor(
     fun addUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            _state.update { it.copy(importing = true, importedCount = 0) }
+            _images.update { it.copy(importing = true, importedCount = 0) }
             val added = withContext(Dispatchers.IO) {
                 uris.mapNotNull { uri ->
                     val name = fileStore.displayName(uri) ?: "image"
@@ -93,7 +93,7 @@ class ImagesToPdfViewModel @Inject constructor(
                     }
                 }
             }
-            _state.update { current ->
+            _images.update { current ->
                 val merged = current.images + added
                 current.copy(
                     images = merged,
@@ -108,7 +108,7 @@ class ImagesToPdfViewModel @Inject constructor(
     fun addLocalFile(file: java.io.File, displayName: String = file.name) {
         viewModelScope.launch {
             val dims = withContext(Dispatchers.IO) { runCatching { ImageCodec.dimensions(file) }.getOrNull() } ?: return@launch
-            _state.update {
+            _images.update {
                 it.copy(
                     images = it.images + SelectedImage(
                         ImageSource(file, displayName, dims.mime, dims.width, dims.height, file.length())
@@ -119,12 +119,12 @@ class ImagesToPdfViewModel @Inject constructor(
         }
     }
 
-    fun remove(index: Int) = _state.update { state ->
+    fun remove(index: Int) = _images.update { state ->
         val list = state.images.toMutableList().also { if (index in it.indices) it.removeAt(index) }
         state.copy(images = list, totalBytes = list.sumOf { it.source.sizeBytes })
     }
 
-    fun rotate(index: Int, degrees: Int) = _state.update { state ->
+    fun rotate(index: Int, degrees: Int) = _images.update { state ->
         val list = state.images.toMutableList()
         if (index in list.indices) {
             val item = list[index]
@@ -133,7 +133,7 @@ class ImagesToPdfViewModel @Inject constructor(
         state.copy(images = list)
     }
 
-    fun move(from: Int, to: Int) = _state.update { state ->
+    fun move(from: Int, to: Int) = _images.update { state ->
         if (from !in state.images.indices || to !in state.images.indices) return@update state
         val list = state.images.toMutableList()
         val item = list.removeAt(from)
@@ -141,10 +141,10 @@ class ImagesToPdfViewModel @Inject constructor(
         state.copy(images = list)
     }
 
-    fun clear() = _state.update { it.copy(images = emptyList(), totalBytes = 0) }
+    fun clear() = _images.update { it.copy(images = emptyList(), totalBytes = 0) }
 
     fun updateOptions(transform: (ImageToPdfOptions) -> ImageToPdfOptions) =
-        _state.update { it.copy(options = transform(it.options)) }
+        _images.update { it.copy(options = transform(it.options)) }
 
     fun setPageSize(size: PageSizeMm) = updateOptions { it.copy(pageSize = size) }
     fun setOrientation(orientation: Orientation) = updateOptions { it.copy(orientation = orientation) }
@@ -158,7 +158,7 @@ class ImagesToPdfViewModel @Inject constructor(
     fun setBackground(argb: Int) = updateOptions { it.copy(backgroundColorArgb = argb) }
 
     fun createPdf(baseName: String, onDone: (Long) -> Unit) {
-        val snapshot = _state.value
+        val snapshot = _images.value
         if (snapshot.images.isEmpty()) return
         val options = snapshot.options.copy(
             oneImagePerPage = snapshot.options.oneImagePerPage || snapshot.options.imagesPerPage <= 1

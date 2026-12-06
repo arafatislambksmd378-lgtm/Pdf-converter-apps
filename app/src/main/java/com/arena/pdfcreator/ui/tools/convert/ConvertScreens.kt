@@ -225,7 +225,7 @@ class PdfToTextViewModel @Inject constructor(
                     files = listOf(result.primary.absolutePath),
                     pageCount = result.pageCount,
                     originalBytes = result.originalSizeBytes,
-                    outputBytes = result.outputBytes,
+                    outputBytes = result.primary.length(),
                     summary = "text extracted"
                 )
             }

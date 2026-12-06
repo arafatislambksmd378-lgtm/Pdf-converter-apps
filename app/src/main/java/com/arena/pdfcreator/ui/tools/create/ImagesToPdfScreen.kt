@@ -257,8 +257,8 @@ private fun DropZone(
         Text("or drag and drop", style = PdfType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            SecondaryButton("Gallery", Icons.Filled.PhotoLibrary, Modifier.weight(1f), onClick = onGallery)
-            SecondaryButton("Files", Icons.Filled.Folder, Modifier.weight(1f), onClick = onFiles)
+            SecondaryButton(text = "Gallery", onClick = onGallery, modifier = Modifier.weight(1f), icon = Icons.Filled.PhotoLibrary)
+            SecondaryButton(text = "Files", onClick = onFiles, modifier = Modifier.weight(1f), icon = Icons.Filled.Folder)
         }
     }
 }

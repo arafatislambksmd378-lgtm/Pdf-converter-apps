@@ -98,8 +98,8 @@ fun EditPdfScreen(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = ScreenPadding)
-                .verticalScrollCompat(),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             ToolEditorPicker(strings, pick)
@@ -378,10 +378,6 @@ private fun AddTextQuickBox(onAdd: (String, Float) -> Unit) {
         }
     }
 }
-
-@Composable
-private fun Modifier.verticalScrollCompat(): Modifier =
-    this.then(Modifier.verticalScroll(rememberScrollState()))
 
 // ---------------------------------------------------------------- watermark etc.
 

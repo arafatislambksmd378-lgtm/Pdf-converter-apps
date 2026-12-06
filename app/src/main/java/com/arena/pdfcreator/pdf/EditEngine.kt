@@ -258,13 +258,10 @@ class EditEngine {
             cs.setFont(font, op.fontSize)
             val cx = box.width / 2f
             val cy = box.height * (row + 1f) / (rows + 1f)
-            cs.setTextMatrix(
-                Matrix.getRotateInstance(
-                    Math.toRadians(op.rotationDegrees.toDouble()).toFloat(),
-                    cx,
-                    cy
-                )
-            )
+            val theta = Math.toRadians(op.rotationDegrees.toDouble()).toFloat()
+            val cosT = kotlin.math.cos(theta)
+            val sinT = kotlin.math.sin(theta)
+            cs.setTextMatrix(Matrix(cosT, sinT, -sinT, cosT, cx, cy))
             cs.newLineAtOffset(-textWidth / 2f, -op.fontSize / 3f)
             cs.showText(text)
             cs.endText()

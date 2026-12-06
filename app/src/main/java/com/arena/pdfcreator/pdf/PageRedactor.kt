@@ -32,28 +32,24 @@ object PageRedactor {
     fun redact(doc: PDDocument, page: PDPage, x: Float, y: Float, w: Float, h: Float) {
         val rect = Rect(x, y, x + w, y + h)
         val contents = page.contents
-        if (contents != null) {
-            val tokens = PDFStreamParser(contents).parse()
-            val kept = filterTokens(tokens, rect)
-            page.contents = doc.createCOSStream()
-            PDPageContentStream(
-                doc,
-                page,
-                PDPageContentStream.AppendMode.APPEND,
-                true,
-                true
-            ).use { cs ->
-                cs.appendRawCommands(serialize(kept))
-                cs.setNonStrokingColor(0f, 0f, 0f)
-                cs.addRect(x, y, w, h)
-                cs.fill()
-            }
+        val kept: List<Any> = if (contents != null) {
+            filterTokens(PDFStreamParser(contents).parse(), rect)
         } else {
-            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                cs.setNonStrokingColor(0f, 0f, 0f)
-                cs.addRect(x, y, w, h)
-                cs.fill()
-            }
+            emptyList()
+        }
+        // OVERWRITE mode replaces the page content stream entirely: nothing that
+        // intersected the redaction rectangle remains in the file.
+        PDPageContentStream(
+            doc,
+            page,
+            PDPageContentStream.AppendMode.OVERWRITE,
+            true,
+            true
+        ).use { cs ->
+            if (kept.isNotEmpty()) cs.appendRawCommands(serialize(kept))
+            cs.setNonStrokingColor(0f, 0f, 0f)
+            cs.addRect(x, y, w, h)
+            cs.fill()
         }
     }
 

@@ -132,49 +132,45 @@ class CompressEngine {
         val maxEdge = options.targetDpi * 12 // ~12 inch page at target dpi
         var sample = 1
         while (maxOf(srcWidth, srcHeight) / sample > maxEdge && sample < 16) sample *= 2
+        if (sample == 1 && !options.recompressImages) return null
 
-        val decoded = runCatching {
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = if (image.image.hasAlpha()) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
-            }
+        val decoded: Bitmap = try {
             image.image
-        }.getOrNull() ?: return null
-
-        val target = decoded
-        if (sample == 1 && !options.recompressImages) {
-            target.recycle()
+        } catch (e: Exception) {
             return null
-        }
-        // Never upscale, never lose the original when the result would be bigger.
-        if (sample == 1 && options.recompressImages) {
-            val out = ByteArrayOutputStream()
-            val fmtOk = runCatching {
-                target.compress(Bitmap.CompressFormat.JPEG, options.jpegQuality, out)
-            }.getOrDefault(false)
-            if (fmtOk) {
-                val bytes = out.toByteArray()
-                if (bytes.size < rawCostEstimate(srcWidth, srcHeight) || sample > 1) {
-                    val created = runCatching {
-                        PDImageXObject(doc, bytes, COSName.DCT_DECODE, target.width, target.height)
-                    }.getOrNull()
-                    target.recycle()
-                    return created
-                }
-            }
-            target.recycle()
+        } catch (e: OutOfMemoryError) {
             return null
         }
 
-        val created = runCatching {
-            if (target.hasAlpha()) {
-                LosslessFactory.createFromImage(doc, target)
+        try {
+            val scaled: Bitmap = if (sample > 1) {
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (srcWidth / sample).coerceAtLeast(1),
+                    (srcHeight / sample).coerceAtLeast(1),
+                    true
+                )
             } else {
-                JPEGFactory.createFromImage(doc, target, options.jpegQuality / 100f)
+                decoded
             }
-        }.getOrNull()
-        target.recycle()
-        return created
+            if (scaled !== decoded) decoded.recycle()
+
+            val created: PDImageXObject? = try {
+                if (scaled.hasAlpha()) {
+                    LosslessFactory.createFromImage(doc, scaled)
+                } else {
+                    JPEGFactory.createFromImage(doc, scaled, options.jpegQuality.coerceIn(10, 100) / 100f)
+                }
+            } catch (e: Exception) {
+                null
+            } catch (e: OutOfMemoryError) {
+                null
+            }
+            if (scaled !== decoded) scaled.recycle() else scaled.recycle()
+            return created
+        } finally {
+            runCatching { decoded.recycle() }
+        }
     }
 
     private fun rawCostEstimate(w: Int, h: Int): Long = w.toLong() * h.toLong() * 3L

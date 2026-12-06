@@ -257,11 +257,11 @@ class PageOpsEngine {
                 }
                 Op.INSERT_BLANK -> {
                     val at = request.blankAfterPage.coerceIn(0, total)
-                    val template = doc.getPage(if (total > 0) (at - 1).coerceAtLeast(0) else 0)
-                    val box = template.mediaBox
-                    repeat(request.blankCount.coerceAtLeast(1)) {
+                    val template = if (total > 0) doc.getPage((at - 1).coerceAtLeast(0)) else null
+                    val box = template?.mediaBox ?: PDRectangle(PDRectangle.A4.width, PDRectangle.A4.height)
+                    repeat(request.blankCount.coerceAtLeast(1)) { offset ->
                         val blank = PDPage(PDRectangle(box.width, box.height))
-                        doc.addPage(at, blank)
+                        insertPage(doc, blank, at + offset)
                     }
                     PdfIo.saveTo(doc, request.outputFile)
                     return result(request, doc.numberOfPages)
@@ -275,7 +275,7 @@ class PageOpsEngine {
                         var cursor = at
                         source.filter { it in 0 until other.numberOfPages }.forEach { index ->
                             cancellation.checkCancelled()
-                            doc.addPage(doc.importPage(other.getPage(index)), cursor)
+                            insertPage(doc, doc.importPage(other.getPage(index)), cursor)
                             cursor++
                         }
                         PdfIo.saveTo(doc, request.outputFile)
@@ -288,6 +288,11 @@ class PageOpsEngine {
         } finally {
             runCatching { doc.close() }
         }
+    }
+
+    private fun insertPage(doc: PDDocument, page: PDPage, index: Int) {
+        val tree = doc.pages
+        if (index >= tree.count) tree.add(page) else tree.insertBefore(page, tree[index])
     }
 
     private fun result(request: Request, pages: Int) = PdfOperationResult(

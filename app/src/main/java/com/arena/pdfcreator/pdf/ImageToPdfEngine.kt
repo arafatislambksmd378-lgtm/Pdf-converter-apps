@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import com.arena.pdfcreator.core.AppErrorCode
 import com.arena.pdfcreator.core.CancellationToken
 import com.arena.pdfcreator.core.image.ImageAlignment
 import com.arena.pdfcreator.core.image.ImageFitMode
@@ -59,12 +60,15 @@ class ImageToPdfEngine {
 
         val options = request.options
         val doc = PDDocument()
+        // Grouping decides how many PDF pages are produced. One image per page
+        // yields N pages; "imagesPerPage" groups them so the page count is the
+        // number of groups (including a possibly incomplete final group), NOT the
+        // number of source images.
+        val groups = if (options.oneImagePerPage) request.images.map { listOf(it) }
+        else request.images.chunked(options.imagesPerPage.coerceAtLeast(1))
         try {
             doc.documentInformation.title = request.outputFile.nameWithoutExtension
             doc.documentInformation.creator = "PDF Creator"
-
-            val groups = if (options.oneImagePerPage) request.images.map { listOf(it) }
-            else request.images.chunked(options.imagesPerPage.coerceAtLeast(1))
 
             var completed = 0
             groups.forEach { group ->
@@ -83,7 +87,7 @@ class ImageToPdfEngine {
 
         return PdfOperationResult(
             outputFiles = listOf(request.outputFile),
-            pageCount = request.images.size,
+            pageCount = groups.size,
             originalSizeBytes = request.images.sumOf { it.file.length() },
             outputSizeBytes = request.outputFile.length()
         )
@@ -164,20 +168,17 @@ class ImageToPdfEngine {
         matrix: android.graphics.Matrix,
         transformed: Boolean
     ): PDImageXObject {
-        // Fast path: JPEG with no transform needs -> original bytes, bit for bit.
+        // Fast path: JPEG with no transform needs -> original DCT bytes, bit for bit.
+        // The embedded stream is literally the source file (see JPEGFactory).
         if (source.isJpeg && !transformed) {
             return runCatching { JPEGFactory.createFromStream(doc, source.file.inputStream()) }
                 .getOrElse { losslessFromFile(doc, source.file) }
         }
-        if (source.isPng && !transformed) {
-            val bitmap = ImageCodec.decodeFull(source.file)
-            try {
-                return LosslessFactory.createFromImage(doc, bitmap)
-            } finally {
-                bitmap.recycle()
-            }
-        }
-        return losslessFromFile(doc, source.file, matrix)
+        // PNG (and every non-JPEG) without a transform, plus every transformed
+        // image, go through the full-resolution lossless path. PNG alpha is kept
+        // by LosslessFactory's SMask; rotation/flip are applied at full resolution
+        // and never subsampled.
+        return losslessFromFile(doc, source.file, if (transformed) matrix else null)
     }
 
     private fun losslessFromFile(
@@ -185,10 +186,20 @@ class ImageToPdfEngine {
         file: File,
         matrix: android.graphics.Matrix? = null
     ): PDImageXObject {
+        // decodeFull never subsamples: it either returns full-resolution pixels or
+        // throws a clear OUT_OF_MEMORY error. Strip assembly bounds peak memory.
         val bitmap = ImageCodec.decodeFull(file)
         val finalBitmap = if (matrix != null) ImageCodec.applyTransform(bitmap, matrix) else bitmap
         return try {
             LosslessFactory.createFromImage(doc, finalBitmap)
+        } catch (e: OutOfMemoryError) {
+            // The image fits the decode budget but the transform/embed step ran out
+            // of memory. Surface a clear, actionable error instead of degrading.
+            throw PdfFileException(
+                AppErrorCode.OUT_OF_MEMORY,
+                "Not enough memory to embed ${file.name} at full resolution. Use a smaller " +
+                    "source image or close other apps and try again."
+            )
         } finally {
             if (finalBitmap !== bitmap) bitmap.recycle()
             finalBitmap.recycle()

@@ -31,6 +31,15 @@ object ImageCodec {
 
     const val STRIP_HEIGHT = 1024
 
+    /**
+     * Hard ceiling for a single full-resolution ARGB decode. Images larger than
+     * this cannot be embedded at Original Quality without exhausting the device
+     * memory budget, so the engine reports a clear error instead of silently
+     * downsampling them. ~120 MP matches the prior guard but is now enforced
+     * *without* the silent subsampling loop that used to sit under it.
+     */
+    const val MAX_FULL_DECODE_PIXELS = 120_000_000L
+
     data class Dimensions(val width: Int, val height: Int, val mime: String)
 
     private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
@@ -121,27 +130,110 @@ object ImageCodec {
         }
     }
 
-    /** Full decode, used only when a transform (rotation/flip) is required. */
-    fun decodeFull(file: File, maxPixels: Long = 120_000_000L): Bitmap {
+    /**
+     * Full-resolution decode. Used for PNG embedding and for any image that needs
+     * a transform (rotation / flip) before embedding.
+     *
+     * Quality contract:
+     *  - NEVER subsamples. If the image is larger than [maxPixels] it cannot be
+     *    embedded at Original Quality on this device, so a clear [PdfFileException]
+     *    (OUT_OF_MEMORY) is thrown instead of silently reducing the resolution.
+     *    The caller surfaces this to the user rather than degrading the image.
+     *  - Peak memory is bounded by the strip fallback in [decodeStripsAssembled]:
+     *    only one strip bitmap is alive at a time alongside the preallocated
+     *    output, instead of holding a second full copy of the image.
+     */
+    fun decodeFull(file: File, maxPixels: Long = MAX_FULL_DECODE_PIXELS): Bitmap {
         val dims = dimensions(file)
         val pixels = dims.width.toLong() * dims.height.toLong()
         if (pixels > maxPixels) {
             throw PdfFileException(
                 AppErrorCode.OUT_OF_MEMORY,
-                "Image too large to rotate (${dims.width}x${dims.height})"
+                "Image ${file.name} (${dims.width}×${dims.height}, ${pixels / 1_000_000} MP) exceeds the " +
+                    "${maxPixels / 1_000_000} MP lossless decode limit. It cannot be embedded at " +
+                    "Original Quality without downsampling, which would break the quality guarantee. " +
+                    "Use a smaller source image."
             )
         }
-        var sample = 1
-        // Guard: keep the decode under ~64MP by subsampling only if absolutely required.
-        // This branch is never reached for the lossless path unless memory is exhausted.
-        while ((dims.width / sample).toLong() * (dims.height / sample) > maxPixels) sample *= 2
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+        // Fast path: a single whole-image decode keeps real pixel data under both
+        // Robolectric (AWT ImageIO) and the on-device decoder, and is the cheapest
+        // option for the common case.
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+        if (decoded != null && decoded.width == dims.width && decoded.height == dims.height) {
+            return decoded
         }
-        return BitmapFactory.decodeFile(file.absolutePath, opts)
+        decoded?.recycle()
+        // Memory-bounded fallback: assemble full-resolution strips so the decoder
+        // never holds the whole image at once. Source resolution is preserved.
+        return decodeStripsAssembled(file, dims.width, dims.height)
             ?: throw PdfFileException(AppErrorCode.UNSUPPORTED_FORMAT, file.name)
     }
+
+    /**
+     * Decodes [file] region-by-region into one preallocated full-resolution
+     * ARGB_8888 bitmap. Only one strip bitmap is alive at a time, so peak memory
+     * is roughly (full output) + (one strip) instead of (full output) + (decoder
+     * working set for the entire image). Resolution is never reduced.
+     *
+     * Integrated into the export pipeline through [decodeFull]: it runs whenever a
+     * single whole-image decode fails (for example an on-device OOM on a large but
+     * still in-budget image), keeping the lossless guarantee intact. Returns null
+     * only if the image cannot be decoded at all, which the caller reports as a
+     * clear error rather than a silent degradation.
+     */
+    fun decodeStripsAssembled(
+        file: File,
+        width: Int,
+        height: Int,
+        stripHeight: Int = STRIP_HEIGHT
+    ): Bitmap? {
+        val decoder = try {
+            BitmapRegionDecoder.newInstance(file.absolutePath, false)
+        } catch (e: IOException) {
+            return null
+        } catch (e: OutOfMemoryError) {
+            return null
+        } ?: return null
+        val target = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (e: OutOfMemoryError) {
+            decoder.recycle()
+            return null
+        }
+        val canvas = Canvas(target)
+        var top = 0
+        while (top < height) {
+            val sh = minOf(stripHeight, height - top)
+            val strip = try {
+                decoder.decodeRegion(
+                    Rect(0, top, width, top + sh),
+                    BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                )
+            } catch (e: Exception) {
+                null
+            } catch (e: OutOfMemoryError) {
+                null
+            }
+            if (strip == null) {
+                decoder.recycle()
+                target.recycle()
+                return null
+            }
+            canvas.drawBitmap(strip, 0f, top.toFloat(), null)
+            strip.recycle()
+            top += sh
+        }
+        decoder.recycle()
+        return target
+    }
+
+    /** True when [decodeFull] can run without exceeding [maxPixels]. */
+    fun canDecodeFull(file: File, maxPixels: Long = MAX_FULL_DECODE_PIXELS): Boolean =
+        runCatching {
+            val dims = dimensions(file)
+            dims.width.toLong() * dims.height.toLong() <= maxPixels
+        }.getOrDefault(false)
 
     fun applyTransform(bitmap: Bitmap, matrix: Matrix): Bitmap {
         if (matrix.isIdentity) return bitmap

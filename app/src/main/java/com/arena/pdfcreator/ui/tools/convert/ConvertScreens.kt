@@ -255,7 +255,7 @@ fun PdfToTextScreen(
         onAction = viewModel::convert
     ) {
         PdfPickerCard(input, strings, pick, viewModel::clearInput)
-        InfoNote("Text is extracted from the document's text layer. Scanned PDFs without a text layer contain no extractable text (OCR is not included in this build).")
+        InfoNote("Text is extracted from the document's existing text layer, entirely on this device. Scanned PDFs with no text layer cannot yield text: OCR (optical character recognition) is not available in this build because no offline OCR engine with a redistributable Bengali model is bundled. Nothing is ever sent to a server.")
     }
     ToolFeedback(tool, strings, viewModel::clearError, viewModel::cancel)
 }

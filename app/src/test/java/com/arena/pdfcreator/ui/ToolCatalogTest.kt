@@ -43,6 +43,15 @@ class ToolCatalogTest {
     }
 
     @Test
+    fun noOcrToolIsAdvertisedWhileOcrIsUnavailable() {
+        // The product spec forbids showing a non-functional tool. OCR cannot be
+        // offered until an offline engine, its model and its licence are bundled,
+        // so no OCR entry may exist in the catalog.
+        assertThat(ToolCatalog.tools.map { it.id }).doesNotContain("ocr")
+        assertThat(ToolCatalog.tools.map { it.titleKey }.filter { it.contains("ocr", true) }).isEmpty()
+    }
+
+    @Test
     fun routesAreDistinctFromScreenNames() {
         // Every route is a non-empty, lower-case, slash separated path.
         ToolCatalog.tools.forEach { tool ->

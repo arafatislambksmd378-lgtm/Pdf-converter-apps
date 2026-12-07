@@ -252,6 +252,9 @@ object UnicodePdfText {
         return lines
     }
 
+    /** True when [text] can be encoded by the Base-14 Latin fonts unchanged. */
+    fun isLatin1(text: String): Boolean = text.all { it.code in 32..255 }
+
     private fun pageSizeRect(pageSize: PageSizeMm): PDRectangle = when (pageSize) {
         PageSizeMm.LETTER -> PDRectangle.LETTER
         PageSizeMm.LEGAL -> PDRectangle.LEGAL

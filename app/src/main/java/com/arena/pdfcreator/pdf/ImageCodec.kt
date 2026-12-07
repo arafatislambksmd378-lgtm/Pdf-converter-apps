@@ -146,6 +146,7 @@ object ImageCodec {
     fun decodeFull(file: File, maxPixels: Long = MAX_FULL_DECODE_PIXELS): Bitmap {
         val dims = dimensions(file)
         val pixels = dims.width.toLong() * dims.height.toLong()
+        val mayHaveAlpha = dims.mime in ALPHA_CAPABLE_MIME
         if (pixels > maxPixels) {
             throw PdfFileException(
                 AppErrorCode.OUT_OF_MEMORY,
@@ -158,17 +159,44 @@ object ImageCodec {
         // Fast path: a single whole-image decode keeps real pixel data under both
         // Robolectric (AWT ImageIO) and the on-device decoder, and is the cheapest
         // option for the common case.
-        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            // A PNG/WebP with a real alpha channel must stay transparent; without
+            // this hint the decoder may report an opaque ARGB_8888 bitmap whose
+            // alpha is ignored, which would silently drop transparency.
+            inPremultiplied = false
+            inScaled = false
+        }
         val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
         if (decoded != null && decoded.width == dims.width && decoded.height == dims.height) {
+            ensureAlphaFor(decoded, mayHaveAlpha)
             return decoded
         }
         decoded?.recycle()
         // Memory-bounded fallback: assemble full-resolution strips so the decoder
         // never holds the whole image at once. Source resolution is preserved.
-        return decodeStripsAssembled(file, dims.width, dims.height)
-            ?: throw PdfFileException(AppErrorCode.UNSUPPORTED_FORMAT, file.name)
+        return (decodeStripsAssembled(file, dims.width, dims.height)
+            ?: throw PdfFileException(AppErrorCode.UNSUPPORTED_FORMAT, file.name))
+            .also { ensureAlphaFor(it, mayHaveAlpha) }
     }
+
+    /**
+     * Makes sure an alpha-capable source keeps a soft mask.
+     *
+     * BitmapFactory can return an opaque ARGB_8888 bitmap for a transparent PNG or
+     * WebP (the config alone does not guarantee alpha is reported). Without this
+     * the embedder would write an opaque image and transparency would be lost, so
+     * the bitmaps for alpha-capable formats are marked as having alpha before they
+     * reach the PDF encoder.
+     */
+    private fun ensureAlphaFor(bitmap: Bitmap, mayHaveAlpha: Boolean) {
+        if (!mayHaveAlpha) return
+        if (!bitmap.hasAlpha() && bitmap.config == Bitmap.Config.ARGB_8888) {
+            runCatching { bitmap.setHasAlpha(true) }
+        }
+    }
+
+    private val ALPHA_CAPABLE_MIME = setOf("image/png", "image/webp", "image/gif")
 
     /**
      * Decodes [file] region-by-region into one preallocated full-resolution

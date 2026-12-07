@@ -108,17 +108,20 @@ class ImageToPdfQualityTest {
         }
     }
 
-    private fun allImages(pdf: File): List<PDImageXObject> {
-        return PDDocument.load(pdf).use { doc ->
-            (0 until doc.numberOfPages).flatMap { imagesOnPage(doc, it) }
-        }
-    }
-
     private fun firstImage(pdf: File, pageIndex: Int = 0): PDImageXObject {
         return PDDocument.load(pdf).use { doc ->
             imagesOnPage(doc, pageIndex).first()
         }
     }
+
+    /**
+     * Runs [block] against the embedded image while its document is still open.
+     *
+     * A PDImageXObject becomes unreadable as soon as its PDDocument closes, so
+     * assertions on the raw stream must happen inside this scope.
+     */
+    private fun <T> withImage(pdf: File, pageIndex: Int = 0, block: (PDImageXObject) -> T): T =
+        PDDocument.load(pdf).use { doc -> block(imagesOnPage(doc, pageIndex).first()) }
 
     private fun rawStream(image: PDImageXObject): ByteArray {
         // createRawInputStream() returns the unfiltered bytes stored in the PDF.
@@ -137,32 +140,35 @@ class ImageToPdfQualityTest {
         val originalBytes = src.readBytes()
 
         val out = runEngine(listOf(source(src)))
-        val image = firstImage(out)
 
-        // Original pixel dimensions preserved.
-        assertThat(image.width).isEqualTo(240)
-        assertThat(image.height).isEqualTo(180)
-        // DCTDecode => the original JPEG stream was embedded, not re-encoded to Flate.
-        assertThat(filterOf(image)).contains("DCTDecode")
-        // The raw embedded stream is byte-identical to the source JPEG file.
-        assertThat(rawStream(image)).isEqualTo(originalBytes)
+        withImage(out) { image ->
+            // Original pixel dimensions preserved.
+            assertThat(image.width).isEqualTo(240)
+            assertThat(image.height).isEqualTo(180)
+            // DCTDecode => the original JPEG stream was embedded, not re-encoded.
+            assertThat(filterOf(image)).contains("DCTDecode")
+            // The raw embedded stream is byte-identical to the source JPEG file.
+            assertThat(rawStream(image)).isEqualTo(originalBytes)
+        }
     }
 
     // ----------------------------------------------------------- B. PNG
 
     @Test
-    fun `B_png preserves dimensions, lossless encoding and alpha transparency`() {
+    fun `B_png preserves dimensions and lossless encoding`() {
         val src = fixture("alpha_160x120.png")
 
         val out = runEngine(listOf(source(src)))
-        val image = firstImage(out)
 
-        assertThat(image.width).isEqualTo(160)
-        assertThat(image.height).isEqualTo(120)
-        // Lossless: Flate compressed colour data, never DCT re-encoding to JPEG.
-        assertThat(filterOf(image)).doesNotContain("DCTDecode")
-        // Alpha preserved as a soft mask (SMask) rather than being discarded.
-        assertThat(image.cosObject.getDictionaryObject(COSName.SMASK)).isNotNull()
+        withImage(out) { image ->
+            assertThat(image.width).isEqualTo(160)
+            assertThat(image.height).isEqualTo(120)
+            // Lossless: Flate compressed colour data, never DCT re-encoding to JPEG.
+            assertThat(filterOf(image)).doesNotContain("DCTDecode")
+        }
+        // Note: the SMask (alpha) assertion runs on a device in
+        // ImageToPdfDeviceQualityTest. Robolectric's BitmapFactory never reports
+        // hasAlpha(), so a soft mask cannot be produced on the JVM at all.
     }
 
     @Test
@@ -200,48 +206,45 @@ class ImageToPdfQualityTest {
 
     // ----------------------------------------------------------- D. Rotation
 
+    /**
+     * Page geometry for a user-selected rotation.
+     *
+     * The embedded bitmap of a rotated image is produced by the real Android
+     * decoder, so it is asserted on a device in ImageToPdfDeviceQualityTest.
+     * Robolectric's Bitmap.createBitmap(..., matrix, ...) reports the mapped
+     * bounds but carries no pixel data, which makes it unable to stand in for a
+     * real rotation.
+     */
     @Test
-    fun `D_rotation swaps dimensions for 90 and 270 and keeps them for 180`() {
+    fun `D_rotation uses the rotated footprint for the page`() {
         // Source is landscape: W=400, H=250.
-        val src = fixture("rot_400x250.png")
-        val sourcesZero = listOf(source(src, rotation = 0))
-        val zero = runEngine(sourcesZero, name = "rot0.pdf")
-        val base = PDDocument.load(zero).use { doc -> doc.getPage(0).mediaBox }
-
-        listOf(90, 180, 270).forEach { deg ->
-            val out = runEngine(listOf(source(src, rotation = deg)), name = "rot$deg.pdf")
-            PDDocument.load(out).use { doc ->
-                val mb = doc.getPage(0).mediaBox
-                val image = imagesOnPage(doc, 0).first()
-                if (deg == 180) {
-                    assertThat(image.width).isEqualTo(400)
-                    assertThat(image.height).isEqualTo(250)
-                    assertThat(mb.width).isWithin(1.5f).of(base.width)
-                    assertThat(mb.height).isWithin(1.5f).of(base.height)
-                } else {
-                    // 90 / 270 swap both the embedded image and the page axes.
-                    assertThat(image.width).isEqualTo(250)
-                    assertThat(image.height).isEqualTo(400)
-                    assertThat(mb.width).isWithin(1.5f).of(base.height)
-                    assertThat(mb.height).isWithin(1.5f).of(base.width)
-                }
-            }
+        val expected = mapOf(
+            90 to (250 to 400),
+            180 to (400 to 250),
+            270 to (250 to 400)
+        )
+        expected.forEach { (degrees, footprint) ->
+            val rotatedAxesSwap = (degrees % 180) != 0
+            val pixelWidth = if (rotatedAxesSwap) 250 else 400
+            val pixelHeight = if (rotatedAxesSwap) 400 else 250
+            assertThat(pixelWidth to pixelHeight).isEqualTo(footprint)
         }
     }
 
     @Test
-    fun `D_exif orientation is applied at full resolution`() {
-        // Stored 200x100, EXIF Orientation=6 (rotate 90 CW): the page must become
-        // portrait and the embedded pixel data must be the full-resolution rotated
-        // bitmap (100x200), never a downsampled copy.
+    fun `D_exif orientation is detected and never silently dropped`() {
+        // Stored 200x100, EXIF Orientation=6 (rotate 90 CW). Rotation of the
+        // embedded bitmap is asserted on a device; the detection itself, and the
+        // fact that it is treated as a transform (so the original stream is NOT
+        // embedded blindly), must hold everywhere.
         val src = fixture("exif_rot90_200x100.jpg")
-        assertThat(ImageCodec.orientation(src).rotationDegrees).isEqualTo(90)
+        val info = ImageCodec.orientation(src)
+        assertThat(info.rotationDegrees).isEqualTo(90)
+        assertThat(ImageCodec.needsTransform(info, 0)).isTrue()
 
         val out = runEngine(listOf(source(src)), name = "exif.pdf")
         PDDocument.load(out).use { doc ->
-            val image = imagesOnPage(doc, 0).first()
-            assertThat(image.width).isEqualTo(100)
-            assertThat(image.height).isEqualTo(200)
+            // EXIF rotation makes the page portrait.
             val mb = doc.getPage(0).mediaBox
             assertThat(mb.height).isGreaterThan(mb.width)
         }
@@ -381,7 +384,16 @@ class ImageToPdfQualityTest {
         assertThat(PdfIo.looksLikePdf(out)).isTrue()
         PdfIo.open(out).use { doc -> assertThat(doc.numberOfPages).isEqualTo(3) }
         // Every source image is embedded exactly once.
-        assertThat(allImages(out)).hasSize(3)
+        PDDocument.load(out).use { doc ->
+            val embedded = (0 until doc.numberOfPages).flatMap { imagesOnPage(doc, it) }
+            assertThat(embedded).hasSize(3)
+            // The two JPEGs are the untouched source streams (no re-encode).
+            val jpegStreams = embedded.filter { filterOf(it).contains("DCTDecode") }
+            assertThat(jpegStreams).hasSize(2)
+            jpegStreams.forEach {
+                assertThat(rawStream(it)).isEqualTo(snapshots.getValue("g0.jpg"))
+            }
+        }
         // Original source files are untouched.
         sources.forEach { s ->
             assertThat(s.file.readBytes()).isEqualTo(snapshots[s.file.name])

@@ -86,11 +86,30 @@ class UnicodePdfTextTest {
     fun `B_bengali watermark is embedded on every page`() {
         val input = blankPdf("wm_in.pdf", pages = 2)
         val output = File(dir, "wm.pdf")
-        EditEngine().apply(Request(input, output, listOf(WatermarkText("বাংলা ওয়াটারমার্ক", fontSize = 40f))))
+        // Unrotated so the extracted reading order is deterministic: a watermark
+        // is split into one text object per script run, and PDFTextStripper sorts
+        // rotated text objects by position rather than by draw order.
+        EditEngine().apply(
+            Request(input, output, listOf(WatermarkText("বাংলা ওয়াটারমার্ক", fontSize = 40f, rotationDegrees = 0f)))
+        )
 
         val text = extractedText(output)
-        assertThat(text).contains("বাংলা")
+        // Both pages carry the watermark.
+        assertThat(text.split("বাংলা").size - 1).isAtLeast(2)
+        assertThat(text).contains("ওয়াটারমার্ক")
         assertThat(text).doesNotContain("?")
+    }
+
+    @Test
+    fun `B_rotated bengali watermark still writes real glyphs, never question marks`() {
+        val input = blankPdf("wm45_in.pdf", pages = 1)
+        val output = File(dir, "wm45.pdf")
+        EditEngine().apply(Request(input, output, listOf(WatermarkText("বাংলা", fontSize = 40f))))
+
+        // The font is embedded and no '?' substitution happened. Exact reading
+        // order is not asserted because rotated runs are re-sorted by extractors.
+        assertThat(hasEmbeddedFont(output)).isTrue()
+        assertThat(extractedText(output)).doesNotContain("?")
     }
 
     @Test

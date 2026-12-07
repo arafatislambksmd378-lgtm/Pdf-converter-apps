@@ -33,8 +33,6 @@ import com.arena.pdfcreator.core.pdf.PageSizeMm
 import com.arena.pdfcreator.core.pdf.PdfOperationResult
 import com.arena.pdfcreator.domain.DocumentRepository
 import com.arena.pdfcreator.file.FileStore
-import com.arena.pdfcreator.pdf.Latin1
-import com.arena.pdfcreator.pdf.PdfIo
 import com.arena.pdfcreator.ui.designsystem.AppCard
 import com.arena.pdfcreator.ui.designsystem.SecondaryButton
 import com.arena.pdfcreator.ui.i18n.AppStrings
@@ -51,11 +49,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.pdmodel.PDPage
-import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
-import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
-import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.arena.pdfcreator.pdf.UnicodePdfText
 import javax.inject.Inject
 
 data class TextToPdfState(
@@ -116,67 +110,8 @@ class TextToPdfViewModel @Inject constructor(
         )
     }
 
-    private fun writeTextPdf(state: TextToPdfState, output: java.io.File): PdfOperationResult {
-        val doc = PDDocument()
-        try {
-            val base = when (state.pageSize) {
-                PageSizeMm.LETTER -> PDRectangle.LETTER
-                PageSizeMm.LEGAL -> PDRectangle.LEGAL
-                PageSizeMm.A5 -> PDRectangle.A5
-                PageSizeMm.A3 -> PDRectangle.A3
-                else -> PDRectangle.A4
-            }
-            val font = PDType1Font.HELVETICA
-            val margin = 56f
-            val leading = state.fontSize * 1.45f
-            val maxWidth = base.width - margin * 2
-
-            fun wrap(line: String): List<String> {
-                if (line.isEmpty()) return listOf("")
-                val out = mutableListOf<String>()
-                val words = line.split(' ')
-                var current = StringBuilder()
-                for (word in words) {
-                    val candidate = if (current.isEmpty()) word else "$current $word"
-                    val width = runCatching { font.getStringWidth(Latin1.sanitize(candidate)) / 1000f * state.fontSize }.getOrDefault(0f)
-                    if (width > maxWidth && current.isNotEmpty()) {
-                        out.add(current.toString())
-                        current = StringBuilder(word)
-                    } else {
-                        current = StringBuilder(candidate)
-                    }
-                }
-                if (current.isNotEmpty()) out.add(current.toString())
-                return out
-            }
-
-            val lines = state.text.split('\n').flatMap { wrap(it) }
-            var page = PDPage(base)
-            doc.addPage(page)
-            var content = PDPageContentStream(doc, page)
-            var y = base.height - margin
-            lines.forEach { line ->
-                if (y < margin) {
-                    content.close()
-                    page = PDPage(base)
-                    doc.addPage(page)
-                    content = PDPageContentStream(doc, page)
-                    y = base.height - margin
-                }
-                content.beginText()
-                content.setFont(font, state.fontSize)
-                content.newLineAtOffset(margin, y)
-                content.showText(Latin1.sanitize(line))
-                content.endText()
-                y -= leading
-            }
-            content.close()
-            PdfIo.saveTo(doc, output)
-            return PdfOperationResult(listOf(output), doc.numberOfPages, 0, output.length())
-        } finally {
-            runCatching { doc.close() }
-        }
-    }
+    private fun writeTextPdf(state: TextToPdfState, output: java.io.File): PdfOperationResult =
+        UnicodePdfText.writePlainTextPdf(state.text, state.pageSize, state.fontSize, output)
 }
 
 @Composable

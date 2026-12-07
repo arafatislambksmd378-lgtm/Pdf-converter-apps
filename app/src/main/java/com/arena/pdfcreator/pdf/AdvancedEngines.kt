@@ -32,7 +32,10 @@ class BookmarkEngine {
             entries.sortedBy { it.second }.forEach { (title, pageIndex) ->
                 if (pageIndex !in 0 until doc.numberOfPages) return@forEach
                 val item = PDOutlineItem()
-                item.title = Latin1.sanitize(title)
+                // PDF outline titles are UTF-16 text, not glyphs, so Bengali /
+                // Arabic titles survive as-is. The old Latin-1 sanitising turned
+                // every non-Latin character into '?' for no reason.
+                item.title = title
                 val destination = PDPageFitDestination()
                 destination.page = doc.getPage(pageIndex)
                 item.destination = destination

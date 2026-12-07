@@ -317,13 +317,17 @@ internal fun ReorderableImageRow(
         verticalAlignment = Alignment.Top
     ) {
         itemsIndexed(images, key = { _, item -> item.source.file.absolutePath + item.rotation }) { index, item ->
-            val isDragging = draggingIndex == index
+            // Local vals: the properties above are delegate-backed, so they cannot
+            // be smart cast inside the when below.
+            val from = draggingIndex
+            val to = targetIndex
+            val isDragging = from == index
             // Open a gap at the target slot so the drop position is obvious.
             val shift = when {
-                draggingIndex == null || targetIndex == null -> 0f
-                index == draggingIndex -> 0f
-                draggingIndex < targetIndex && index in (draggingIndex + 1)..targetIndex -> -1f
-                draggingIndex > targetIndex && index in targetIndex until draggingIndex -> 1f
+                from == null || to == null -> 0f
+                index == from -> 0f
+                from < to && index in (from + 1)..to -> -1f
+                from > to && index in to until from -> 1f
                 else -> 0f
             }
             Box(

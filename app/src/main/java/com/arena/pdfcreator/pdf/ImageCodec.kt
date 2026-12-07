@@ -293,6 +293,64 @@ object ImageCodec {
         }
     }
 
+    /**
+     * Streams the full-resolution pixels of [bitmap] into [rgbStream] as Flate
+     * compressed DeviceRGB, and its alpha channel into [alphaStream] when the
+     * bitmap has alpha.
+     *
+     * This is the genuinely memory-efficient embed path: only one row buffer is
+     * alive at a time (instead of a whole-image RGB byte[] plus an alpha byte[]),
+     * and the compressed output goes straight into the PDF's scratch file.
+     * Source resolution is untouched; only the write layout differs.
+     *
+     * The caller owns [bitmap] and the streams.
+     *
+     * @return false when the pixels could not be written (the caller then reports
+     *         a clear error rather than embedding a degraded image).
+     */
+    fun writeStreamed(
+        bitmap: Bitmap,
+        rgbStream: com.tom_roush.pdfbox.cos.COSStream,
+        alphaStream: com.tom_roush.pdfbox.cos.COSStream? = null
+    ): Boolean {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (width <= 0 || height <= 0) return false
+        return try {
+            val rowInts = IntArray(width)
+            val rgbRow = ByteArray(width * 3)
+            java.util.zip.DeflaterOutputStream(rgbStream.createRawOutputStream()).use { deflater ->
+                for (y in 0 until height) {
+                    bitmap.getPixels(rowInts, 0, width, 0, y, width, 1)
+                    var o = 0
+                    for (pixel in rowInts) {
+                        rgbRow[o++] = ((pixel shr 16) and 0xFF).toByte()
+                        rgbRow[o++] = ((pixel shr 8) and 0xFF).toByte()
+                        rgbRow[o++] = (pixel and 0xFF).toByte()
+                    }
+                    deflater.write(rgbRow, 0, rgbRow.size)
+                }
+            }
+            if (bitmap.hasAlpha() && alphaStream != null) {
+                val alphaRow = ByteArray(width)
+                java.util.zip.DeflaterOutputStream(alphaStream.createRawOutputStream()).use { deflater ->
+                    for (y in 0 until height) {
+                        bitmap.getPixels(rowInts, 0, width, 0, y, width, 1)
+                        for (x in 0 until width) {
+                            alphaRow[x] = ((rowInts[x] ushr 24) and 0xFF).toByte()
+                        }
+                        deflater.write(alphaRow, 0, alphaRow.size)
+                    }
+                }
+            }
+            true
+        } catch (e: IOException) {
+            false
+        } catch (e: OutOfMemoryError) {
+            false
+        }
+    }
+
     fun transparentColor(): Int = Color.TRANSPARENT
 
     /** Pure-Java container sniffing, unit testable without Android runtime. */

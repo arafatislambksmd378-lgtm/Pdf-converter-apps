@@ -162,6 +162,16 @@ class ImageToPdfEngine {
         }
     }
 
+    /**
+     * Above this pixel count the embed uses the streaming writer instead of
+     * LosslessFactory. LosslessFactory builds a full-image RGB byte[] plus an
+     * alpha byte[] and then a full-size Deflater output on top, which for a large
+     * image is several times the bitmap itself. The streaming writer keeps a single
+     * row buffer alive and spills compressed bytes to the PDF scratch file, so large
+     * images export with a fraction of the peak memory. Resolution is unchanged.
+     */
+    private val streamingThresholdPixels = 6_000_000L
+
     private fun embedImage(
         doc: PDDocument,
         source: ImageSource,
@@ -186,6 +196,14 @@ class ImageToPdfEngine {
         file: File,
         matrix: android.graphics.Matrix? = null
     ): PDImageXObject {
+        // Large images: streamed, lossless, full resolution.
+        if (matrix == null && runCatching {
+                ImageCodec.dimensions(file).let { it.width.toLong() * it.height > streamingThresholdPixels }
+            }.getOrDefault(false)
+        ) {
+            streamedLossless(doc, file)?.let { return it }
+            // Fall through to the standard path if streaming could not complete.
+        }
         // decodeFull never subsamples: it either returns full-resolution pixels or
         // throws a clear OUT_OF_MEMORY error. Strip assembly bounds peak memory.
         val bitmap = ImageCodec.decodeFull(file)
@@ -203,6 +221,44 @@ class ImageToPdfEngine {
         } finally {
             if (finalBitmap !== bitmap) bitmap.recycle()
             finalBitmap.recycle()
+        }
+    }
+
+    /**
+     * Embeds [file] at full resolution with constant memory: the bitmap is decoded
+     * once (strip-assembled if a single decode does not fit), then written row by
+     * row into a Flate stream that the PDF stores in its scratch file.
+     *
+     * Returns null when the streamed write is not possible, so the caller can fall
+     * back to the standard path instead of failing the export.
+     */
+    private fun streamedLossless(doc: PDDocument, file: File): PDImageXObject? {
+        val bitmap = try {
+            ImageCodec.decodeFull(file)
+        } catch (e: PdfFileException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+        return try {
+            val cos = doc.document.createCOSStream()
+            val ok = ImageCodec.writeStreamed(bitmap, cos, null)
+            if (!ok) {
+                cos.close()
+                return null
+            }
+            cos.setInt(com.tom_roush.pdfbox.cos.COSName.WIDTH, bitmap.width)
+            cos.setInt(com.tom_roush.pdfbox.cos.COSName.HEIGHT, bitmap.height)
+            cos.setItem(com.tom_roush.pdfbox.cos.COSName.COLORSPACE,
+                com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB.INSTANCE)
+            cos.setInt(com.tom_roush.pdfbox.cos.COSName.BITS_PER_COMPONENT, 8)
+            cos.setItem(com.tom_roush.pdfbox.cos.COSName.FILTER, com.tom_roush.pdfbox.cos.COSName.FLATE_DECODE)
+            cos.setItem(com.tom_roush.pdfbox.cos.COSName.SUBTYPE, com.tom_roush.pdfbox.cos.COSName.IMAGE)
+            PDImageXObject(com.tom_roush.pdfbox.pdmodel.common.PDStream(cos), null)
+        } catch (e: Exception) {
+            null
+        } finally {
+            bitmap.recycle()
         }
     }
 

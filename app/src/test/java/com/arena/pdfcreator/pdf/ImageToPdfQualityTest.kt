@@ -284,6 +284,22 @@ class ImageToPdfQualityTest {
         assembled.recycle()
     }
 
+    @Test
+    fun `E_streamed large image embed keeps full resolution and stays readable`() {
+        // 3000x2000 exceeds the streaming threshold, so this goes through the
+        // row-by-row writer rather than LosslessFactory.
+        val src = fixture("large_3000x2000.png")
+        val out = runEngine(listOf(source(src)), name = "streamed.pdf")
+
+        // The document must still open and contain the image at full resolution.
+        PDDocument.load(out).use { doc ->
+            val image = imagesOnPage(doc, 0).first()
+            assertThat(image.width).isEqualTo(3000)
+            assertThat(image.height).isEqualTo(2000)
+        }
+        assertThat(PdfIo.looksLikePdf(out)).isTrue()
+    }
+
     // ----------------------------------------------------------- F. Multiple images
 
     @Test

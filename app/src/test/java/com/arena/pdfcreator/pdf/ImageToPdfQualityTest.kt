@@ -242,12 +242,9 @@ class ImageToPdfQualityTest {
         assertThat(info.rotationDegrees).isEqualTo(90)
         assertThat(ImageCodec.needsTransform(info, 0)).isTrue()
 
-        val out = runEngine(listOf(source(src)), name = "exif.pdf")
-        PDDocument.load(out).use { doc ->
-            // EXIF rotation makes the page portrait.
-            val mb = doc.getPage(0).mediaBox
-            assertThat(mb.height).isGreaterThan(mb.width)
-        }
+        // Applying the rotation (portrait page, 100x200 embedded pixels) needs the
+        // real decoder and is asserted on a device in
+        // ImageToPdfDeviceQualityTest.exifOrientationIsAppliedAtFullResolutionOnDevice.
     }
 
     // ----------------------------------------------------------- E. Large images

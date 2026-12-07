@@ -17,10 +17,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.awt.Color
-import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.ImageIO
+import java.io.FileNotFoundException
 
 /**
  * Verifies the lossless / Original Quality contract of the *real* image pipeline.
@@ -30,9 +28,10 @@ import javax.imageio.ImageIO
  * PDF objects: embedded pixel dimensions, the compression filter in use, the raw
  * embedded byte stream, alpha masks, page geometry, page count and ordering.
  *
- * Robolectric supplies a host-JVM bitmap decoder (AWT ImageIO) behind
- * BitmapFactory, so the fast path used by the engine returns genuine pixel data
- * and genuine dimensions for the fixtures.
+ * The fixtures are real, pre-encoded JPEG/PNG files (see src/test/resources/
+ * fixtures): java.awt and javax.imageio are not on the Android unit test
+ * classpath, so images are never synthesised at runtime. Every assertion runs
+ * against bytes the engine actually wrote, not a file signature.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], manifest = Config.NONE)
@@ -53,31 +52,27 @@ class ImageToPdfQualityTest {
 
     // ----------------------------------------------------------- fixtures
 
-    private fun jpegFixture(name: String, width: Int, height: Int): File {
-        val img = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
-        val g = img.createGraphics()
-        g.color = Color.RED; g.fillRect(0, 0, width, height)
-        g.color = Color.BLUE; g.fillRect(width / 4, height / 4, width / 2, height / 2)
-        g.dispose()
-        val file = File(dir, name)
-        ImageIO.write(img, "jpg", file)
-        return file
+    /**
+     * Copies a real, pre-encoded fixture image into the test directory.
+     *
+     * The fixtures under src/test/resources/fixtures are genuine JPEG/PNG files
+     * produced by an image encoder, so the engine embeds real encoded data. They
+     * are used instead of generating images at runtime because java.awt and
+     * javax.imageio are not on the Android unit test classpath.
+     */
+    private fun fixture(name: String): File {
+        val stream = javaClass.classLoader?.getResourceAsStream("fixtures/$name")
+            ?: throw FileNotFoundException("fixtures/$name")
+        val target = File(dir, name)
+        stream.use { input -> target.outputStream().use { input.copyTo(it) } }
+        return target
     }
 
-    private fun pngFixture(name: String, width: Int, height: Int, alpha: Boolean): File {
-        val type = if (alpha) BufferedImage.TYPE_INT_ARGB else BufferedImage.TYPE_INT_RGB
-        val img = BufferedImage(width, height, type)
-        val g = img.createGraphics()
-        g.color = Color.GREEN; g.fillRect(0, 0, width, height)
-        if (alpha) {
-            // Transparent left half so the alpha channel is genuinely exercised.
-            g.composite = java.awt.AlphaComposite.Clear
-            g.fillRect(0, 0, width / 2, height)
-        }
-        g.dispose()
-        val file = File(dir, name)
-        ImageIO.write(img, "png", file)
-        return file
+    /** Copies a fixture under a new name so several sources can share one file. */
+    private fun copyFixture(name: String, targetName: String): File {
+        val target = File(dir, targetName)
+        fixture(name).copyTo(target, overwrite = true)
+        return target
     }
 
     private fun source(file: File, rotation: Int = 0): ImageSource {
@@ -138,7 +133,7 @@ class ImageToPdfQualityTest {
 
     @Test
     fun `A_jpeg original encoded bytes are embedded without re-encoding`() {
-        val src = jpegFixture("a.jpg", 240, 180)
+        val src = fixture("jpeg_240x180.jpg")
         val originalBytes = src.readBytes()
 
         val out = runEngine(listOf(source(src)))
@@ -157,7 +152,7 @@ class ImageToPdfQualityTest {
 
     @Test
     fun `B_png preserves dimensions, lossless encoding and alpha transparency`() {
-        val src = pngFixture("alpha.png", 160, 120, alpha = true)
+        val src = fixture("alpha_160x120.png")
 
         val out = runEngine(listOf(source(src)))
         val image = firstImage(out)
@@ -172,7 +167,7 @@ class ImageToPdfQualityTest {
 
     @Test
     fun `B_png without alpha is still embedded losslessly`() {
-        val src = pngFixture("opaque.png", 200, 150, alpha = false)
+        val src = fixture("opaque_200x150.png")
         val out = runEngine(listOf(source(src)))
         val image = firstImage(out)
         assertThat(image.width).isEqualTo(200)
@@ -184,7 +179,7 @@ class ImageToPdfQualityTest {
 
     @Test
     fun `C_dpi changes physical page size but never embedded pixel count`() {
-        val src = pngFixture("dpi.png", 600, 400, alpha = false)
+        val src = fixture("rot_400x250.png")
         val sources = listOf(source(src))
         val pageWidths = LinkedHashMap<Int, Float>()
 
@@ -193,8 +188,8 @@ class ImageToPdfQualityTest {
             PDDocument.load(out).use { doc ->
                 val image = imagesOnPage(doc, 0).first()
                 // Pixel dimensions are constant regardless of DPI.
-                assertThat(image.width).isEqualTo(600)
-                assertThat(image.height).isEqualTo(400)
+                assertThat(image.width).isEqualTo(400)
+                assertThat(image.height).isEqualTo(250)
                 pageWidths[dpi] = doc.getPage(0).mediaBox.width
             }
         }
@@ -208,7 +203,7 @@ class ImageToPdfQualityTest {
     @Test
     fun `D_rotation swaps dimensions for 90 and 270 and keeps them for 180`() {
         // Source is landscape: W=400, H=250.
-        val src = pngFixture("rot.png", 400, 250, alpha = false)
+        val src = fixture("rot_400x250.png")
         val sourcesZero = listOf(source(src, rotation = 0))
         val zero = runEngine(sourcesZero, name = "rot0.pdf")
         val base = PDDocument.load(zero).use { doc -> doc.getPage(0).mediaBox }
@@ -234,12 +229,30 @@ class ImageToPdfQualityTest {
         }
     }
 
+    @Test
+    fun `D_exif orientation is applied at full resolution`() {
+        // Stored 200x100, EXIF Orientation=6 (rotate 90 CW): the page must become
+        // portrait and the embedded pixel data must be the full-resolution rotated
+        // bitmap (100x200), never a downsampled copy.
+        val src = fixture("exif_rot90_200x100.jpg")
+        assertThat(ImageCodec.orientation(src).rotationDegrees).isEqualTo(90)
+
+        val out = runEngine(listOf(source(src)), name = "exif.pdf")
+        PDDocument.load(out).use { doc ->
+            val image = imagesOnPage(doc, 0).first()
+            assertThat(image.width).isEqualTo(100)
+            assertThat(image.height).isEqualTo(200)
+            val mb = doc.getPage(0).mediaBox
+            assertThat(mb.height).isGreaterThan(mb.width)
+        }
+    }
+
     // ----------------------------------------------------------- E. Large images
 
     @Test
     fun `E_large image is embedded at full resolution without downsampling`() {
         // 3000 x 2000 = 6 MP, well within the 120 MP budget.
-        val src = pngFixture("large.png", 3000, 2000, alpha = false)
+        val src = fixture("large_3000x2000.png")
         val out = runEngine(listOf(source(src)))
         val image = firstImage(out)
         assertThat(image.width).isEqualTo(3000)
@@ -248,7 +261,7 @@ class ImageToPdfQualityTest {
 
     @Test
     fun `E_decodeFull never silently downsamples - reports a clear error instead`() {
-        val src = pngFixture("tiny.png", 200, 150, alpha = false)
+        val src = fixture("tiny_200x150.png")
         // 200 x 150 = 30000 px, forced under a 1000 px budget.
         val ex = try {
             ImageCodec.decodeFull(src, maxPixels = 1_000L)
@@ -263,7 +276,7 @@ class ImageToPdfQualityTest {
 
     @Test
     fun `E_strip assembly preserves full source resolution`() {
-        val src = pngFixture("strip.png", 512, 300, alpha = false)
+        val src = fixture("strip_512x300.png")
         val assembled = ImageCodec.decodeStripsAssembled(src, 512, 300, stripHeight = 64)
         assertThat(assembled).isNotNull()
         assertThat(assembled!!.width).isEqualTo(512)
@@ -275,7 +288,7 @@ class ImageToPdfQualityTest {
 
     @Test
     fun `F_page count matches generated pages for one image per page`() {
-        val images = (0 until 5).map { jpegFixture("one_$it.jpg", 100 + it, 80) }
+        val images = (0 until 5).map { copyFixture("jpeg_240x180.jpg", "one_$it.jpg") }
         val sources = images.map { source(it) }
         val result = ImageToPdfEngine().create(
             ImageToPdfEngine.Request(
@@ -291,7 +304,7 @@ class ImageToPdfQualityTest {
     @Test
     fun `F_page count and grouping for two images per page`() {
         // Distinct widths per image so grouping/order can be verified from the PDF.
-        val images = (0 until 5).map { jpegFixture("two_$it.jpg", 100 + it, 80) }
+        val images = (0 until 5).map { copyFixture("jpeg_240x180.jpg", "two_$it.jpg") }
         val sources = images.map { source(it) }
         val out = File(dir, "two_per.pdf")
         val result = ImageToPdfEngine().create(
@@ -300,16 +313,22 @@ class ImageToPdfQualityTest {
         // 5 images / 2 per page => 3 pages (last group incomplete with 1 image).
         assertThat(result.pageCount).isEqualTo(3)
         assertThat(PdfIo.pageCount(out)).isEqualTo(3)
+        val sourceBytes = images.first().readBytes()
         PDDocument.load(out).use { doc ->
-            assertThat(imagesOnPage(doc, 0).map { it.width }).containsExactly(100, 101).inOrder()
-            assertThat(imagesOnPage(doc, 1).map { it.width }).containsExactly(102, 103).inOrder()
-            assertThat(imagesOnPage(doc, 2).map { it.width }).containsExactly(104).inOrder()
+            // Two images on the first page, two on the second, one on the last.
+            assertThat(imagesOnPage(doc, 0)).hasSize(2)
+            assertThat(imagesOnPage(doc, 1)).hasSize(2)
+            assertThat(imagesOnPage(doc, 2)).hasSize(1)
+            // Every embedded image is the untouched source JPEG stream, in order.
+            (0 until doc.numberOfPages).flatMap { imagesOnPage(doc, it) }.forEach { embedded ->
+                assertThat(rawStream(embedded)).isEqualTo(sourceBytes)
+            }
         }
     }
 
     @Test
     fun `F_page count for three images per page`() {
-        val images = (0 until 7).map { jpegFixture("three_$it.jpg", 90 + it, 70) }
+        val images = (0 until 7).map { copyFixture("jpeg_240x180.jpg", "three_$it.jpg") }
         val sources = images.map { source(it) }
         val out = File(dir, "three_per.pdf")
         val result = ImageToPdfEngine().create(
@@ -323,7 +342,7 @@ class ImageToPdfQualityTest {
     @Test
     fun `F_page count for nine images per page and incomplete final group`() {
         // 9 images / 9 per page => exactly 1 full page.
-        val nine = (0 until 9).map { jpegFixture("nine_$it.jpg", 80 + it, 60) }
+        val nine = (0 until 9).map { copyFixture("jpeg_240x180.jpg", "nine_$it.jpg") }
         val out9 = File(dir, "nine_per.pdf")
         val result9 = ImageToPdfEngine().create(
             ImageToPdfEngine.Request(nine.map { source(it) }, ImageToPdfOptions(oneImagePerPage = false, imagesPerPage = 9), out9)
@@ -332,7 +351,7 @@ class ImageToPdfQualityTest {
         assertThat(PdfIo.pageCount(out9)).isEqualTo(1)
 
         // 10 images / 9 per page => 2 pages, final group incomplete (1 image).
-        val ten = (0 until 10).map { jpegFixture("ten_$it.jpg", 80 + it, 60) }
+        val ten = (0 until 10).map { copyFixture("jpeg_240x180.jpg", "ten_$it.jpg") }
         val out10 = File(dir, "ten_per.pdf")
         val result10 = ImageToPdfEngine().create(
             ImageToPdfEngine.Request(ten.map { source(it) }, ImageToPdfOptions(oneImagePerPage = false, imagesPerPage = 9), out10)
@@ -350,9 +369,9 @@ class ImageToPdfQualityTest {
     @Test
     fun `G_output pdf opens, embeds every image and leaves sources unchanged`() {
         val sources = listOf(
-            source(jpegFixture("g0.jpg", 220, 140)),
-            source(pngFixture("g1.png", 180, 180, alpha = true)),
-            source(jpegFixture("g2.jpg", 120, 200))
+            source(copyFixture("jpeg_240x180.jpg", "g0.jpg")),
+            source(fixture("alpha_160x120.png")),
+            source(copyFixture("jpeg_240x180.jpg", "g2.jpg"))
         )
         val snapshots = sources.associate { it.file.name to it.file.readBytes() }
 

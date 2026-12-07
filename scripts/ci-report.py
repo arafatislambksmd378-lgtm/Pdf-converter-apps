@@ -61,13 +61,18 @@ def main() -> int:
         short = '/'.join(path.split('/')[-4:])
         print(f'::error file={short},line={lineno}::{message[:900]}')
 
-    if emitted == 0 and status != 0:
-        tail = [ln.strip() for ln in lines if any(k in ln for k in FAILURE_MARKERS)]
-        for ln in tail[-12:]:
-            print(f'::error title={label}::{ln[:900]}')
-        if not tail:
-            for ln in [x.strip() for x in lines[-20:] if x.strip()]:
-                print(f'::error title={label}::{ln[:900]}')
+    if status != 0 and emitted == 0:
+        # No compiler-style line matched. Fall back to the Gradle failure tail so
+        # the cause is never silent, whatever the toolchain printed.
+        interesting = [
+            ln.rstrip() for ln in lines
+            if any(k in ln for k in FAILURE_MARKERS)
+        ]
+        chosen = interesting[-12:] if interesting else [
+            ln.rstrip() for ln in lines[-25:] if ln.strip()
+        ]
+        for ln in chosen:
+            print(f'::error title={label}::{ln.strip()[:900]}')
 
     if status == 0:
         print(f'::notice title={label}::passed')

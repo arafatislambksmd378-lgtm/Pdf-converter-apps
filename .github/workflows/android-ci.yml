@@ -34,6 +34,7 @@ jobs:
       # ---------------------------------------------------------------- required: unit tests
       - name: Unit tests
         run: |
+          set +e
           ./gradlew --console=plain --stacktrace :app:testDebugUnitTest > unit.log 2>&1
           STATUS=$?
           python3 scripts/ci-report.py unit.log "$STATUS" "unit test compile"
@@ -42,6 +43,7 @@ jobs:
       # ---------------------------------------------------------------- required: debug APK + instrumented test compilation
       - name: Assemble debug APK and compile instrumented tests
         run: |
+          set +e
           ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest > assemble.log 2>&1
           STATUS=$?
           python3 scripts/ci-report.py assemble.log "$STATUS" "debug/instrumented compile"
@@ -50,6 +52,7 @@ jobs:
       # ---------------------------------------------------------------- required: release APK assembly (no continue-on-error)
       - name: Assemble release APK (unsigned)
         run: |
+          set +e
           ./gradlew --console=plain :app:assembleRelease > release.log 2>&1
           STATUS=$?
           python3 scripts/ci-report.py release.log "$STATUS" "release compile"
@@ -58,6 +61,7 @@ jobs:
       # ---------------------------------------------------------------- required: lint (real gate, no exit-0 masking)
       - name: Lint
         run: |
+          set +e
           ./gradlew --console=plain :app:lintDebug > lint.log 2>&1
           GRADLE_STATUS=$?
           python3 scripts/ci-lint.py lint.log "$GRADLE_STATUS"

@@ -1,0 +1,129 @@
+name: Android CI
+
+on:
+  push:
+    branches: ["arena/**", "main"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build, test, lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Unit tests + assemble debug (+ compile instrumented tests)
+        run: |
+          set +e
+          chmod +x gradlew
+          ./gradlew --console=plain --stacktrace :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest > build.log 2>&1
+          STATUS=$?
+          python3 - <<'PY'
+          import re
+          lines = open('build.log', errors='replace').read().splitlines()
+          pat = re.compile(r'^(.*?\.(kt|java|xml|kts)):(\d+):(\d+)?:?\s*(error|e):?\s*(.*)$')
+          out = []
+          for ln in lines:
+              m = pat.match(ln.strip())
+              if m:
+                  out.append((m.group(1), m.group(3), m.group(6)))
+          if not out:
+              for ln in lines:
+                  s = ln.strip()
+                  if s.startswith('e: ') or 'FAILURE:' in s or 'What went wrong' in s or s.startswith('> ') and 'error' in s.lower():
+                      out.append(('<gradle>', '1', s[:900]))
+          seen = set()
+          n = 0
+          for f, l, msg in out:
+              key = (f, l, msg)
+              if key in seen:
+                  continue
+              seen.add(key)
+              n += 1
+              if n > 40:
+                  break
+              print(f"::error file={f},line={l}::{msg[:900]}")
+          if not out:
+              tail = [l for l in lines if l.strip()][-25:]
+              msg = ' \\n '.join(tail)[:6000]
+              print('::error::Gradle failed with no parseable error lines: ' + msg.replace('%', '%25').replace('\r', ' '))
+          PY
+          echo "--- tail of build log ---"
+          tail -c 4000 build.log
+          exit $STATUS
+
+      - name: Unit test summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          tests = failures = errors = skipped = 0
+          for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for suite in root.iter('testsuite'):
+                  tests += int(suite.get('tests', 0))
+                  failures += int(suite.get('failures', 0))
+                  errors += int(suite.get('errors', 0))
+                  skipped += int(suite.get('skipped', 0))
+          print(f"::notice title=Unit tests::{tests} tests, {failures} failures, {errors} errors, {skipped} skipped")
+          PY
+
+      - name: Assemble release (unsigned)
+        run: |
+          set +e
+          ./gradlew --console=plain :app:assembleRelease > release.log 2>&1
+          STATUS=$?
+          tail -c 2000 release.log
+          exit $STATUS
+        continue-on-error: true
+
+      - name: Lint
+        run: |
+          set +e
+          ./gradlew --console=plain :app:lintDebug > lint.log 2>&1
+          tail -c 1500 lint.log
+          exit 0
+        continue-on-error: true
+
+      - name: Test and lint summary (if any failures)
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, re, xml.etree.ElementTree as ET
+          found = False
+          for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              for case in root.iter('testcase'):
+                  for failure in list(case.findall('failure')) + list(case.findall('error')):
+                      found = True
+                      name = (case.get('classname') or '') + '.' + (case.get('name') or '')
+                      msg = (failure.get('message') or '') + ' :: ' + (failure.text or '')
+                      msg = msg.replace('\n', ' ')[:1200]
+                      print(f"::error title=Test failed::{name}: {msg}")
+          if not found:
+              print('::error::Unit tests or build failed without a parsable test result')
+          PY
+          echo "=== lint errors ==="
+          grep -iE "^.*: (Error|Warning): " lint.log 2>/dev/null | head -30

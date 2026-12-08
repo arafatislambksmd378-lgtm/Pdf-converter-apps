@@ -14,7 +14,7 @@ navigation) and the feature organisation of PDF24 Tools.
 
 | Area | Tools | Status |
 |---|---|---|
-| Create | Images → PDF (original quality engine), Text → PDF | ✅ implemented |
+| Create | Images → PDF (original quality engine), Text → PDF (embedded Unicode fonts) | ✅ implemented |
 | Organize | Merge (with bookmarks), Split (9 modes), Organize/reorder, Remove, Extract, Extract range, Duplicate, Rotate, Insert blank pages, Page-size adjustment | ✅ implemented |
 | Optimize | Compress (real image resampling + re-encode + metadata strip, custom DPI/quality), Optimize hub, Flatten forms, Linearize, Remove metadata | ✅ implemented |
 | Edit | Add text, Add image, Watermark (text), Sign (drawn signature), Page numbers, Header & footer, Redact (**destructive content-stream removal**), Crop, Edit workspace with undo/redo | ✅ implemented |
@@ -39,28 +39,80 @@ a stub. The one honest limitation is OCR (see §7).
 
 `ImageToPdfEngine` implements a lossless-first pipeline:
 
-1. **Pixel dimensions are never reduced.** DPI only changes the physical page footprint
-   (`pixels ÷ DPI × 72` points). A 4000×3000 image stays 4000×3000 at any DPI setting.
+1. **Pixel dimensions are never reduced and images are never silently downsampled.**
+   `ImageCodec.decodeFull()` contains no subsampling path at all. DPI only changes the
+   physical page footprint (`pixels ÷ DPI × 72` points): a 4000×3000 image is embedded as
+   4000×3000 at any DPI setting.
 2. **JPEG is embedded byte-for-byte.** `JPEGFactory.createFromStream()` places the original
-   DCT stream into the PDF; the embedded bytes are identical to the source file.
-3. **PNG keeps alpha.** Embedded through `LosslessFactory` with an SMask; never converted to
-   JPEG.
-4. **EXIF orientation** is respected (rotation/flip matrix), and the per-image rotate buttons in
-   the UI feed the same pipeline.
-5. Chunked region decoding (`BitmapRegionDecoder` helper in `ImageCodec`) supports very large
-   images without loading the full bitmap twice.
-6. `ORIGINAL_QUALITY` mode is the default; `FIT_IMAGE_TO_PAGE` / `FIT_PAGE_TO_IMAGE` / custom
+   DCT stream into the PDF; a test extracts the embedded stream and asserts it is
+   byte-identical to the source file.
+3. **PNG keeps alpha.** Embedded losslessly with a soft mask (`SMask`); never re-encoded to
+   JPEG. `decodeFull()` explicitly requests an alpha-capable decode and marks alpha-capable
+   formats as having alpha, so transparency from a transparent PNG/WebP is not dropped.
+4. **EXIF orientation** is honoured (rotation/flip), and the per-image rotate buttons in the
+   UI feed the same pipeline.
+5. **Very large images stay lossless.** If a single full-resolution decode does not fit,
+   `decodeStripsAssembled()` rebuilds the full-resolution bitmap region-by-region so the
+   guaranteed result is untouched resolution. Above 6 MP the embed is written **row by row**
+   into a Flate stream that PDFBox spills to its scratch file, keeping peak memory near a
+   single row buffer instead of several whole-image copies.
+6. **Genuine limits are reported, not hidden.** Beyond ~120 MP a lossless decode cannot be
+   guaranteed on a phone, so the engine raises a clear `OUT_OF_MEMORY` error explaining that
+   embedding without downsampling is impossible. It never degrades the image silently.
+7. `ORIGINAL_QUALITY` mode is the default; `FIT_IMAGE_TO_PAGE` / `FIT_PAGE_TO_IMAGE` / custom
    layouts are opt-in, and even then the embedded pixels are unchanged.
 
 `ImageToPdfOptions.isLossless` exposes this contract to the UI, which shows the
 "Original Quality — original pixels, original encoding, no downsampling" label only when it holds.
 
-Tests that pin the behaviour: `ImageToPdfQualityTest` (JVM) and `ImageToPdfInstrumentedTest`
-(device, uses real Bitmaps + `PDFRenderer`).
+Tests that pin the behaviour:
+
+* `ImageToPdfQualityTest` (JVM, drives the **real** `ImageToPdfEngine.create()` against
+  pre-encoded JPEG/PNG fixtures) — byte-identical JPEG stream, lossless PNG, DPI independence
+  at 72/96/150/200/300/600, rotation page geometry, EXIF detection, full-resolution large-image
+  embed, streamed large-image embed, page count for 1/2/3/9 images per page including the
+  incomplete final group, and output integrity with unchanged source files.
+* `ImageToPdfDeviceQualityTest` (instrumentation, **executed on an API 30 emulator** in CI) —
+  real PNG alpha as an `SMask`, 90°/180°/270° rotation at full resolution, EXIF rotation
+  applied, byte-identical JPEG on device, and Bengali text embedded + extractable.
+
+**Why the split:** Robolectric's `BitmapFactory` never reports `hasAlpha()`, so no `SMask` can
+exist on the JVM, and its `Bitmap.createBitmap(…, matrix, …)` reports mapped bounds without
+carrying pixel data, so a rotated embed cannot be verified there. Those assertions therefore
+run on a device rather than being faked in the JVM suite.
 
 ---
 
-## 3. Redaction is real
+## 3. Unicode text support (Bengali / Arabic / Latin)
+
+The editor no longer uses PDF Base-14 fonts for non-Latin script.
+
+* Three **SIL Open Font License** Noto fonts are bundled in `app/src/main/assets/fonts`
+  (Latin, Bengali, Arabic) together with their `OFL.txt` licence.
+* `UnicodePdfText` embeds them as CID Type0 fonts with a **ToUnicode CMap**, so text is both
+  rendered correctly in external viewers and stays selectable/extractable.
+* The Noto **script** fonts do not contain the Latin block (verified glyph-by-glyph), so text
+  is segmented into per-codepoint script runs and each run is drawn with the font that owns it.
+  Mixed input such as `Hello বাংলা World 123` therefore renders correctly.
+* Arabic/Hebrew runs are reordered for visual display (right-to-left layout at run level).
+* Applied to **Add text, Watermark, Page numbers, Header & footer** (all via `EditEngine`) and to
+  **Text → PDF** (`UnicodePdfText.writePlainTextPdf`) with line wrapping and pagination.
+* Pure Latin-1 text keeps the original Base-14 path, so existing output is unchanged.
+* Bookmark/outline titles are no longer Latin-1 sanitised (PDF outlines are UTF-16), so Bengali
+  bookmark titles survive.
+* **Unsupported characters are never replaced with `?`.**
+
+Tested with real Bengali text — `বাংলা ভাষায় PDF তৈরি এবং সম্পাদনা` — through the real engines, then
+re-extracted from the produced PDF (`UnicodePdfTextTest`, JVM) and on a device
+(`ImageToPdfDeviceQualityTest`). A `?` substitution fails those assertions.
+
+**Shaping limitation (documented, not hidden):** PDFBox maps codepoints through the font cmap
+and does not apply OpenType GSUB/GPOS shaping. Bengali conjuncts and Arabic ligatures are
+present, legible and extractable, but are **not typographically joined**.
+
+---
+
+## 4. Redaction is real
 
 `PageRedactor` parses the page content stream (`PDFStreamParser`), tracks the graphics state
 (CTM, text matrix, font size), drops every text-showing operator, vector rectangle and XObject
@@ -71,7 +123,7 @@ Covered by `redaction removes text from the output content stream`.
 
 ---
 
-## 4. Architecture
+## 5. Architecture
 
 ```
 com.arena.pdfcreator
@@ -105,7 +157,7 @@ com.arena.pdfcreator
 
 ---
 
-## 5. Build
+## 6. Build
 
 ```bash
 # Requirements: JDK 17, Android SDK 34
@@ -115,18 +167,30 @@ com.arena.pdfcreator
 ./gradlew :app:bundleRelease        # AAB
 ```
 
-CI (`.github/workflows/android-ci.yml`) runs unit tests, assembles debug + release and lints on
-every push to an `arena/**` branch.
+CI (`.github/workflows/android-ci.yml`) runs on every push to an `arena/**` branch and on pull
+requests. Every gate is real — a failure fails the workflow:
+
+1. unit tests (`:app:testDebugUnitTest`)
+2. debug APK + instrumented-test compilation (`:app:assembleDebug :app:assembleDebugAndroidTest`)
+3. release APK assembly (`:app:assembleRelease`)
+4. lint (`:app:lintDebug`, parsed from the XML report; fails on Error/Fatal)
+5. offline check of the **merged** manifest (fails if `INTERNET` is present)
+
+Compile errors and failing tests are promoted to GitHub check annotations
+(`scripts/ci-report.py`, `scripts/ci-annotate-tests.py`). Build artifacts upload only after the
+build succeeds. A separate best-effort job runs the instrumentation suite on an API 30 emulator
+and reports whether it actually executed.
 
 `local.properties` must contain `sdk.dir=...` when building from Android Studio.
 
 ---
 
-## 6. Dependencies & licences
+## 7. Dependencies & licences
 
 | Dependency | Licence | Purpose |
 |---|---|---|
 | Apache PDFBox-Android 2.0.27.0 (`com.tom-roush:pdfbox-android`) | Apache 2.0 | all PDF parsing/writing |
+| Noto Sans, Noto Sans Bengali, Noto Sans Arabic (bundled TTF) | **SIL Open Font License 1.1** | embedded Unicode text (§3); licence text shipped in `assets/fonts/OFL.txt` |
 | AndroidX Core/Activity/Lifecycle/Navigation/Compose/Material3 | Apache 2.0 | UI + platform integration |
 | Hilt 2.51.1 | Apache 2.0 | dependency injection |
 | Room 2.6.1 | Apache 2.0 | local persistence |
@@ -139,11 +203,17 @@ No analytics, no ad SDKs, no network libraries.
 
 ---
 
-## 7. Known limitations (documented, not hidden)
+## 8. Known limitations (documented, not hidden)
 
-* OCR is not bundled — PDF → Text requires an existing text layer.
-* Standard PDF base-14 fonts are Latin-1; non-Latin text added by the editor is substituted with
-  `?` (embedded-font support for CJK/Bengali/Arabic glyphs is future work).
+* OCR is not bundled, and the tool is deliberately **not** advertised in the catalogue (a
+  non-functional tool must not be shown). PDF → Text requires an existing text layer.
+* **No OpenType shaping.** Bengali conjuncts and Arabic ligatures are embedded, legible and
+  extractable, but not typographically joined — see §3.
+* **CJK is not covered.** The three bundled Noto fonts cover Latin, Bengali and Arabic. Other
+  scripts are not embedded; they are not silently turned into `?` on the Unicode path, but a
+  script with no bundled font will not render as intended.
+* **~120 MP lossless decode ceiling.** Above it the app reports a clear error instead of
+  silently downsampling (by design — see §2 point 6).
 * Compress cannot beat a file that contains no raster images; when the output would be larger the
   app keeps the new file but reports `NOT_SUPPORTED` as a warning.
 * Compare reports structural differences (page count, geometry, metadata), not a pixel diff.
@@ -152,15 +222,29 @@ No analytics, no ad SDKs, no network libraries.
 
 ---
 
-## 8. Testing
+## 9. Testing
+
+Current suite (all green in CI):
 
 * `PageRangeTest` — parsing, odd/even, equal parts, chunking, validation.
 * `PdfEngineInstrumentationTest` — merge order/content, split modes, page removal/reorder/rotate,
   blank insertion, protection + password enforcement, unlock, metadata write/remove, compression
   readability, edit overlays, **redaction content removal**, flatten, linearize, inspection,
   A4 normalization, output-naming collision safety, PDF header sniffing.
-* `ImageToPdfQualityTest` — pixel-dimension preservation, DPI independence, JPEG stream identity.
-* `app/src/androidTest` — Compose UI tests for the dashboard, tool navigation, settings, language
-  and theme switching (run with `./gradlew connectedDebugAndroidTest` on a device/emulator).
+* `ImageToPdfQualityTest` — the real `ImageToPdfEngine` end to end: byte-identical JPEG stream,
+  lossless PNG, DPI independence, rotation geometry, EXIF detection, full-resolution and streamed
+  large-image embeds, page count/grouping for 1/2/3/9 images per page plus incomplete final groups,
+  and output integrity.
+* `UnicodePdfTextTest` — Bengali/Arabic/mixed-script text round-trips through the real engines and
+  real PDF text extraction (never `?`), for text, watermark, header/footer, page numbers,
+  Text → PDF and bookmark titles.
+* `ImageReorderTest` — drag-and-drop ordering semantics (move to start/middle/end, no-op drop,
+  out-of-range ignored, add/remove after reorder, per-image rotation follows the image).
+* `ToolCatalogTest` — unique ids/routes, all categories populated, search, and that no
+  non-functional OCR tool is advertised.
+* `app/src/androidTest` (executed on an API 30 emulator in CI):
+  `DashboardUiTest` (Compose UI), `ImagesToPdfDragReorderInstrumentedTest` (real long-press drag
+  gesture) and `ImageToPdfDeviceQualityTest` (alpha `SMask`, 90/180/270 rotation, EXIF, JPEG byte
+  identity and Bengali text on a real Android runtime).
 
 Report of what was verified where: see `IMPLEMENTATION_REPORT.md`.

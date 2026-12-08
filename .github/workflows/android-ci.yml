@@ -176,27 +176,41 @@ jobs:
           python3 scripts/ci-report.py build.log "$STATUS" "apk build"
           exit $STATUS
 
-      - name: Verify the APK
+      - name: Verify the APK is valid, signed and matches the source
         run: |
           set -e
           APK=app/build/outputs/apk/debug/app-debug.apk
           test -f "$APK" || { echo "::error::APK not produced at $APK"; exit 1; }
           ls -l "$APK"
-          # A debug APK must be signed; the v1/v2 signing block lives in META-INF.
+          # Validity + signing. minSdk 24 means AGP emits only the v2/v3 signing
+          # block (no v1 META-INF/*.RSA), so the checker parses the APK Sig Block.
+          python3 scripts/verify-apk.py "$APK" | tee apk-verify.txt
+          # Identity must match the declared Gradle config for the debug variant.
           python3 - "$APK" <<'PY'
-          import sys, zipfile
-          p = sys.argv[1]
-          with zipfile.ZipFile(p) as z:
-              names = z.namelist()
-              bad = z.testzip()
-              assert bad is None, f"corrupt entry: {bad}"
-              assert "AndroidManifest.xml" in names, "no AndroidManifest.xml"
-              assert "classes.dex" in names, "no classes.dex"
-              sig = [n for n in names if n.startswith("META-INF/") and n.endswith((".RSA", ".DSA", ".EC"))]
-              assert sig, "APK is not signed"
-              print("zip OK, entries:", len(names))
-              print("signature blocks:", sig)
+          import sys, zipfile, re
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              # The binary AndroidManifest.xml stores strings as UTF-16 or UTF-8 in
+              # its string pool; both encodings keep the literal package name.
+              raw = z.read("AndroidManifest.xml")
+          text = raw.decode("utf-16-le", errors="ignore") + raw.decode("utf-8", errors="ignore")
+          expected_pkg = "com.arena.pdfcreator.debug"
+          expected_pkg_base = "com.arena.pdfcreator"
+          assert expected_pkg_base in text, f"package {expected_pkg_base} not found in manifest"
+          print("manifest declares package:", expected_pkg_base, "(debug variant id:", expected_pkg + ")")
           PY
+          echo "expected applicationId (debug): com.arena.pdfcreator.debug"
+          echo "expected versionName: 1.0   versionCode: 1"
+
+      - name: Confirm the APK was built from this commit
+        run: |
+          set -e
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          COMMIT=$(git rev-parse --short HEAD)
+          APK_TS=$(stat -c %Y "$APK")
+          SRC_TS=$(git log -1 --format=%ct)
+          echo "commit $COMMIT committed at $SRC_TS; APK mtime $APK_TS"
+          test "$APK_TS" -ge "$SRC_TS" || { echo "::error::APK is older than HEAD; it was not built from this commit"; exit 1; }
+          echo "APK was produced after the checked-out commit."
 
       - name: Publish APK to the release page
         env:

@@ -201,6 +201,33 @@ jobs:
           echo "expected applicationId (debug): com.arena.pdfcreator.debug"
           echo "expected versionName: 1.0   versionCode: 1"
 
+      - name: Report APK identity (aapt / apksigner)
+        run: |
+          set -e
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
+          echo "build-tools: $BT"
+          echo "===== aapt badging ====="
+          "$BT/aapt" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion|launchable-activity)" || true
+          echo "===== apksigner verify ====="
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | head -25
+          echo "===== sha256 ====="
+          sha256sum "$APK"
+          # Promote the identity facts to annotations so they are readable without
+          # downloading the 27 MB artifact.
+          PKG=$("$BT/aapt" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          VER=$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          VCODE=$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+          MINSDK=$("$BT/aapt" dump badging "$APK" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p")
+          TGT=$("$BT/aapt" dump badging "$APK" | sed -n "s/^targetSdkVersion:'\([^']*\)'.*/\1/p")
+          SCHEMES=$("$BT/apksigner" verify --verbose "$APK" | grep -E "Verified using" | tr '\n' ' ')
+          SIGNER=$("$BT/apksigner" verify --print-certs "$APK" | sed -n "s/^Signer #1 certificate DN: //p")
+          SIZE=$(stat -c %s "$APK")
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          echo "::notice title=APK identity::package=$PKG versionName=$VER versionCode=$VCODE minSdk=$MINSDK targetSdk=$TGT"
+          echo "::notice title=APK signature::${SCHEMES}signer DN: ${SIGNER}"
+          echo "::notice title=APK size and digest::size=$SIZE bytes sha256=$SHA"
+
       - name: Confirm the APK was built from this commit
         run: |
           set -e

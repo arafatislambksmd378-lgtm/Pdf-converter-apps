@@ -251,7 +251,7 @@ class EditEngine {
                 when (op) {
                     is EditOperation.Text -> drawText(cs, doc, op)
                     is EditOperation.Image -> drawImage(cs, doc, op)
-                    is EditOperation.WatermarkText -> drawTextWatermark(cs, page, op)
+                    is EditOperation.WatermarkText -> drawTextWatermark(cs, doc, page, op)
                     is EditOperation.WatermarkImage -> drawImageWatermark(cs, doc, page, op)
                     is EditOperation.Rectangle -> drawRect(cs, op)
                     is EditOperation.Line -> drawLine(cs, op)
@@ -264,6 +264,13 @@ class EditEngine {
     }
 
     private fun drawText(cs: PDPageContentStream, doc: PDDocument, op: EditOperation.Text) {
+        // Pure Latin-1 keeps the original Base-14 font (and bold weight). Anything
+        // outside Latin-1 (Bengali, Arabic, …) goes through the embedded Unicode
+        // fonts so glyphs render instead of becoming '?'.
+        if (!Latin1.isEncodable(op.text)) {
+            UnicodePdfText.drawLine(cs, doc, op.text, op.x, op.y, op.size, op.colorArgb)
+            return
+        }
         val font = resolveFont(doc, op.fontName, op.bold)
         val safe = Latin1.sanitize(op.text)
         cs.beginText()
@@ -284,14 +291,23 @@ class EditEngine {
         bitmap.recycle()
     }
 
-    private fun drawTextWatermark(cs: PDPageContentStream, page: PDPage, op: EditOperation.WatermarkText) {
+    private fun drawTextWatermark(cs: PDPageContentStream, doc: PDDocument, page: PDPage, op: EditOperation.WatermarkText) {
         val gs = PDExtendedGraphicsState()
         gs.setNonStrokingAlphaConstant(op.opacity.coerceIn(0f, 1f))
         cs.setGraphicsStateParameters(gs)
         cs.setNonStrokingColor(op.colorArgb.red(), op.colorArgb.green(), op.colorArgb.blue())
-        val font = PDType1Font.HELVETICA_BOLD
         val box = page.mediaBox
         val rows = if (op.repeatDiagonal) 3 else 1
+        if (!Latin1.isEncodable(op.text)) {
+            // Unicode watermark: centred + rotated with the embedded fonts.
+            for (row in 0 until rows) {
+                val cx = box.width / 2f
+                val cy = box.height * (row + 1f) / (rows + 1f)
+                UnicodePdfText.drawCenteredRotated(cs, doc, op.text, cx, cy, op.fontSize, op.rotationDegrees, op.colorArgb)
+            }
+            return
+        }
+        val font = PDType1Font.HELVETICA_BOLD
         val text = Latin1.sanitize(op.text)
         val textWidth = runCatching { font.getStringWidth(text) / 1000f * op.fontSize }.getOrDefault(op.fontSize * text.length / 2f)
         for (row in 0 until rows) {
@@ -387,8 +403,12 @@ class EditEngine {
             val label = pattern
                 .replace("{total}", doc.numberOfPages.toString())
                 .replace("%d", number.toString())
-            val font = PDType1Font.HELVETICA
-            val textWidth = runCatching { font.getStringWidth(label) / 1000f * op.fontSize }.getOrDefault(0f)
+            val unicode = !Latin1.isEncodable(label)
+            val textWidth = if (unicode) {
+                UnicodePdfText.stringWidth(doc, label, op.fontSize)
+            } else {
+                runCatching { PDType1Font.HELVETICA.getStringWidth(label) / 1000f * op.fontSize }.getOrDefault(0f)
+            }
             val box = page.mediaBox
             val (px, py) = when (op.position) {
                 EditOperation.PageNumbers.Position.BOTTOM_CENTER -> (box.width - textWidth) / 2f to op.margin
@@ -398,36 +418,50 @@ class EditEngine {
                 EditOperation.PageNumbers.Position.TOP_RIGHT -> box.width - textWidth - op.margin to box.height - op.margin - op.fontSize
             }
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true).use { cs ->
-                cs.beginText()
-                cs.setFont(font, op.fontSize)
-                cs.setNonStrokingColor(op.colorArgb.red(), op.colorArgb.green(), op.colorArgb.blue())
-                cs.newLineAtOffset(px, py)
-                cs.showText(Latin1.sanitize(label))
-                cs.endText()
+                if (unicode) {
+                    UnicodePdfText.drawLine(cs, doc, label, px, py, op.fontSize, op.colorArgb)
+                } else {
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA, op.fontSize)
+                    cs.setNonStrokingColor(op.colorArgb.red(), op.colorArgb.green(), op.colorArgb.blue())
+                    cs.newLineAtOffset(px, py)
+                    cs.showText(Latin1.sanitize(label))
+                    cs.endText()
+                }
             }
         }
     }
 
     private fun addHeaderFooter(doc: PDDocument, op: EditOperation.HeaderFooter) {
-        val font = PDType1Font.HELVETICA
         doc.pages.forEach { page ->
             val box = page.mediaBox
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true).use { cs ->
-                cs.setFont(font, op.fontSize)
                 cs.setNonStrokingColor(op.colorArgb.red(), op.colorArgb.green(), op.colorArgb.blue())
                 if (op.header.isNotBlank()) {
-                    val w = runCatching { font.getStringWidth(op.header) / 1000f * op.fontSize }.getOrDefault(0f)
-                    cs.beginText()
-                    cs.newLineAtOffset((box.width - w) / 2f, box.height - op.margin - op.fontSize)
-                    cs.showText(Latin1.sanitize(op.header))
-                    cs.endText()
+                    if (Latin1.isEncodable(op.header)) {
+                        val w = runCatching { PDType1Font.HELVETICA.getStringWidth(op.header) / 1000f * op.fontSize }.getOrDefault(0f)
+                        cs.beginText()
+                        cs.setFont(PDType1Font.HELVETICA, op.fontSize)
+                        cs.newLineAtOffset((box.width - w) / 2f, box.height - op.margin - op.fontSize)
+                        cs.showText(Latin1.sanitize(op.header))
+                        cs.endText()
+                    } else {
+                        val w = UnicodePdfText.stringWidth(doc, op.header, op.fontSize)
+                        UnicodePdfText.drawLine(cs, doc, op.header, (box.width - w) / 2f, box.height - op.margin - op.fontSize, op.fontSize, op.colorArgb)
+                    }
                 }
                 if (op.footer.isNotBlank()) {
-                    val w = runCatching { font.getStringWidth(op.footer) / 1000f * op.fontSize }.getOrDefault(0f)
-                    cs.beginText()
-                    cs.newLineAtOffset((box.width - w) / 2f, op.margin)
-                    cs.showText(Latin1.sanitize(op.footer))
-                    cs.endText()
+                    if (Latin1.isEncodable(op.footer)) {
+                        val w = runCatching { PDType1Font.HELVETICA.getStringWidth(op.footer) / 1000f * op.fontSize }.getOrDefault(0f)
+                        cs.beginText()
+                        cs.setFont(PDType1Font.HELVETICA, op.fontSize)
+                        cs.newLineAtOffset((box.width - w) / 2f, op.margin)
+                        cs.showText(Latin1.sanitize(op.footer))
+                        cs.endText()
+                    } else {
+                        val w = UnicodePdfText.stringWidth(doc, op.footer, op.fontSize)
+                        UnicodePdfText.drawLine(cs, doc, op.footer, (box.width - w) / 2f, op.margin, op.fontSize, op.colorArgb)
+                    }
                 }
             }
         }
@@ -455,4 +489,9 @@ object Latin1 {
         }
         return out.toString()
     }
+
+    /** True when every character can be encoded by the Base-14 WinAnsi/Latin-1
+     *  fonts. Text that fails this check is routed to [UnicodePdfText] so the
+     *  glyphs are embedded instead of being replaced with '?'. */
+    fun isEncodable(text: String): Boolean = text.all { it.code in 32..255 }
 }

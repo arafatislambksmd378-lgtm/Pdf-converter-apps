@@ -75,6 +75,14 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+
+    /*
+     * One shared set of real encoded fixtures. Unit tests read them from
+     * src/test/resources/fixtures; the device suite needs the same bytes as
+     * instrumentation assets, so publish that single directory instead of
+     * keeping two copies that can drift apart.
+     */
+    sourceSets.getByName("androidTest").assets.srcDir("src/test/resources/fixtures")
 }
 
 dependencies {

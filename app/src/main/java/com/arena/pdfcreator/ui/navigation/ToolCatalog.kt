@@ -127,7 +127,14 @@ object ToolCatalog {
         Tool("overlay", Routes.Overlay, "tool_overlay", Icons.Filled.ContentCopy, AccentOrganize, ToolCategory.ADVANCED),
         Tool("crop", Routes.Crop, "tool_crop", Icons.Filled.Crop, AccentEdit, ToolCategory.EDIT),
         Tool("page_size", Routes.PageSize, "tool_page_size", Icons.Filled.AspectRatio, AccentOrganize, ToolCategory.ORGANIZE),
-        Tool("duplicate_pages", Routes.DuplicatePages, "tool_duplicate_pages", Icons.Filled.CopyAll, AccentOrganize, ToolCategory.ORGANIZE)
+        Tool("duplicate_pages", Routes.DuplicatePages, "tool_duplicate_pages", Icons.Filled.CopyAll, AccentOrganize, ToolCategory.ORGANIZE),
+
+        // OCR is deliberately absent. No offline OCR engine with a redistributable
+        // model (and Bengali coverage) is bundled yet, so listing the tool would show
+        // users a button that cannot work. The rule is: never surface a
+        // non-functional tool. Re-add this entry only together with the engine, its
+        // licence and real Bengali/English OCR tests.
+        
     )
 
     val primary: List<Tool> = tools.filter { it.isPrimary }

@@ -28,125 +28,195 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
 
-      - name: Unit tests + assemble debug (+ compile instrumented tests)
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      # ---------------------------------------------------------------- required: unit tests
+      - name: Unit tests
         run: |
           set +e
-          chmod +x gradlew
-          ./gradlew --console=plain --stacktrace :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest > build.log 2>&1
+          ./gradlew --console=plain --stacktrace :app:testDebugUnitTest > unit.log 2>&1
           STATUS=$?
-          python3 - <<'PY'
-          import re
-          lines = open('build.log', errors='replace').read().splitlines()
-          pat = re.compile(r'^(.*?\.(kt|java|xml|kts)):(\d+):(\d+)?:?\s*(error|e):?\s*(.*)$')
-          out = []
-          for ln in lines:
-              m = pat.match(ln.strip())
-              if m:
-                  out.append((m.group(1), m.group(3), m.group(6)))
-          if not out:
-              for ln in lines:
-                  s = ln.strip()
-                  if s.startswith('e: ') or 'FAILURE:' in s or 'What went wrong' in s or s.startswith('> ') and 'error' in s.lower():
-                      out.append(('<gradle>', '1', s[:900]))
-          seen = set()
-          n = 0
-          for f, l, msg in out:
-              key = (f, l, msg)
-              if key in seen:
-                  continue
-              seen.add(key)
-              n += 1
-              if n > 40:
-                  break
-              print(f"::error file={f},line={l}::{msg[:900]}")
-          if not out:
-              tail = [l for l in lines if l.strip()][-25:]
-              msg = ' \\n '.join(tail)[:6000]
-              print('::error::Gradle failed with no parseable error lines: ' + msg.replace('%', '%25').replace('\r', ' '))
-          PY
-          echo "--- tail of build log ---"
-          tail -c 4000 build.log
+          python3 scripts/ci-report.py unit.log "$STATUS" "unit test compile"
           exit $STATUS
 
-      - name: Unit test summary
-        if: always()
+      # ---------------------------------------------------------------- required: debug APK + instrumented test compilation
+      - name: Assemble debug APK and compile instrumented tests
         run: |
-          python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET
-          tests = failures = errors = skipped = 0
-          for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
-              try:
-                  root = ET.parse(path).getroot()
-              except Exception:
-                  continue
-              for suite in root.iter('testsuite'):
-                  tests += int(suite.get('tests', 0))
-                  failures += int(suite.get('failures', 0))
-                  errors += int(suite.get('errors', 0))
-                  skipped += int(suite.get('skipped', 0))
-          print(f"::notice title=Unit tests::{tests} tests, {failures} failures, {errors} errors, {skipped} skipped")
-          PY
+          set +e
+          ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest > assemble.log 2>&1
+          STATUS=$?
+          python3 scripts/ci-report.py assemble.log "$STATUS" "debug/instrumented compile"
+          exit $STATUS
 
-      - name: Assemble release (unsigned)
+      # ---------------------------------------------------------------- required: release APK assembly (no continue-on-error)
+      - name: Assemble release APK (unsigned)
         run: |
           set +e
           ./gradlew --console=plain :app:assembleRelease > release.log 2>&1
           STATUS=$?
-          tail -c 2000 release.log
+          python3 scripts/ci-report.py release.log "$STATUS" "release compile"
           exit $STATUS
-        continue-on-error: true
 
-      - name: Upload APKs
-        if: always()
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: apk
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
-          if-no-files-found: warn
-          retention-days: 30
-
-      - name: Upload test reports
-        if: failure()
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: test-reports
-          path: |
-            app/build/test-results/**
-            app/build/reports/tests/**
-          retention-days: 14
-
+      # ---------------------------------------------------------------- required: lint (real gate, no exit-0 masking)
       - name: Lint
         run: |
           set +e
           ./gradlew --console=plain :app:lintDebug > lint.log 2>&1
-          tail -c 1500 lint.log
-          exit 0
-        continue-on-error: true
+          GRADLE_STATUS=$?
+          python3 scripts/ci-lint.py lint.log "$GRADLE_STATUS"
+          exit $?
 
-      - name: Test and lint summary (if any failures)
-        if: failure()
+      # ---------------------------------------------------------------- required: offline manifest verification
+      - name: Verify offline merged manifest (no INTERNET permission)
         run: |
-          python3 - <<'PY'
-          import glob, re, xml.etree.ElementTree as ET
-          found = False
-          for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
-              try:
-                  root = ET.parse(path).getroot()
-              except Exception:
-                  continue
-              for case in root.iter('testcase'):
-                  for failure in list(case.findall('failure')) + list(case.findall('error')):
-                      found = True
-                      name = (case.get('classname') or '') + '.' + (case.get('name') or '')
-                      msg = (failure.get('message') or '') + ' :: ' + (failure.text or '')
-                      msg = msg.replace('\n', ' ')[:1200]
-                      print(f"::error title=Test failed::{name}: {msg}")
-          if not found:
-              print('::error::Unit tests or build failed without a parsable test result')
+          set -e
+          MANIFEST=$(find app/build/intermediates -path '*merged_manifest*' -name AndroidManifest.xml | head -1)
+          if [ -z "$MANIFEST" ]; then
+            echo "::error::Merged AndroidManifest.xml not found; debug build did not produce it."
+            exit 1
+          fi
+          echo "Inspecting $MANIFEST"
+          if grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            echo "::error::INTERNET permission present in the final merged manifest. The app must stay offline."
+            grep -n "INTERNET\|ACCESS_NETWORK_STATE" "$MANIFEST" || true
+            exit 1
+          fi
+          echo "::notice::Merged manifest is INTERNET-free. App stays fully offline."
+
+      - name: Unit test summary
+        if: always()
+        run: python3 scripts/ci-summary.py
+
+      - name: Annotate failed tests
+        if: failure()
+        run: python3 scripts/ci-annotate-tests.py
+
+      # ---------------------------------------------------------------- artifacts (only after success)
+      - name: Upload debug & release APKs
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-builds
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            app/build/reports/
+            app/build/test-results/
+            *.log
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------- best-effort: instrumentation tests on emulator
+  instrumentation:
+    name: Instrumentation tests (emulator, best-effort)
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v3
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+      - name: Run instrumented tests on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          script: ./gradlew --console=plain :app:connectedDebugAndroidTest
+        continue-on-error: true
+      - name: Upload instrumentation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instrumentation-results
+          path: app/build/reports/androidTests/
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------- installable APK on the release page
+  # Publishes the debug-signed APK as a GitHub Release asset on the default branch so it can be
+  # installed without digging through workflow-artifact archives.
+  publish-apk:
+    name: Publish installable debug APK
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build debug APK from the exact merged commit
+        run: |
+          set +e
+          ./gradlew --console=plain clean :app:assembleDebug > build.log 2>&1
+          STATUS=$?
+          python3 scripts/ci-report.py build.log "$STATUS" "apk build"
+          exit $STATUS
+
+      - name: Verify the APK
+        run: |
+          set -e
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK" || { echo "::error::APK not produced at $APK"; exit 1; }
+          ls -l "$APK"
+          # A debug APK must be signed; the v1/v2 signing block lives in META-INF.
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          p = sys.argv[1]
+          with zipfile.ZipFile(p) as z:
+              names = z.namelist()
+              bad = z.testzip()
+              assert bad is None, f"corrupt entry: {bad}"
+              assert "AndroidManifest.xml" in names, "no AndroidManifest.xml"
+              assert "classes.dex" in names, "no classes.dex"
+              sig = [n for n in names if n.startswith("META-INF/") and n.endswith((".RSA", ".DSA", ".EC"))]
+              assert sig, "APK is not signed"
+              print("zip OK, entries:", len(names))
+              print("signature blocks:", sig)
           PY
-          echo "=== lint errors ==="
-          grep -iE "^.*: (Error|Warning): " lint.log 2>/dev/null | head -30
+
+      - name: Publish APK to the release page
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          SHA=$(git rev-parse --short HEAD)
+          TAG="apk-latest"
+          {
+            echo "Debug-signed, installable APK built from \`main\` at commit \`$SHA\`."
+            echo ""
+            echo "Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo ""
+            echo "Install with: adb install -r app-debug.apk"
+            echo ""
+            echo "Application ID \`com.arena.pdfcreator.debug\` (debug variant). Offline: the merged"
+            echo "manifest carries no INTERNET permission."
+          } > release-notes.md
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" "$APK" \
+            --title "PDF Creator - installable debug APK ($SHA)" \
+            --notes-file release-notes.md

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -45,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,10 +56,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.arena.pdfcreator.core.image.ImageAlignment
 import com.arena.pdfcreator.core.image.ImageFitMode
@@ -135,25 +143,25 @@ fun ImagesToPdfScreen(
                             Text(formatSize(state.totalBytes), style = PdfType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.height(10.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(state.images) { index, item ->
-                                ImageTile(
-                                    item = item,
-                                    onRemove = { viewModel.remove(index) },
-                                    onRotateLeft = { viewModel.rotate(index, -90) },
-                                    onRotateRight = { viewModel.rotate(index, 90) },
-                                    onMoveLeft = { if (index > 0) viewModel.move(index, index - 1) },
-                                    onMoveRight = { if (index < state.images.lastIndex) viewModel.move(index, index + 1) }
+                        if (state.images.size > 1) {
+                            Text(
+                                "Long-press a thumbnail and drag to reorder",
+                                style = PdfType.caption,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        ReorderableImageRow(
+                            images = state.images,
+                            onRemove = viewModel::remove,
+                            onRotate = viewModel::rotate,
+                            onMove = viewModel::move,
+                            onAdd = {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             }
-                            item {
-                                AddTile {
-                                    photoPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -263,9 +271,120 @@ private fun DropZone(
     }
 }
 
+/**
+ * Horizontal reorderable thumbnail strip.
+ *
+ * Long-press starts a drag, moving the finger chooses an insertion slot and the
+ * ViewModel is updated exactly once on release. Committing on drop (rather than
+ * during the gesture) means a list rebuild cannot cancel the drag mid-way, so
+ * the gesture stays stable while add/remove still work between drags.
+ *
+ * The move-left / move-right buttons remain for accessibility and precision.
+ */
+@Composable
+internal fun ReorderableImageRow(
+    images: List<SelectedImage>,
+    onRemove: (Int) -> Unit,
+    onRotate: (Int, Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onAdd: () -> Unit
+) {
+    val tileWidth = 104.dp
+    val spacing = 8.dp
+    val density = LocalDensity.current
+
+    var draggingIndex by remember { mutableStateOf<Int?>(null) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+
+    val tileWidthPx = with(density) { tileWidth.toPx() }
+    val spacingPx = with(density) { spacing.toPx() }
+    val slotPx = tileWidthPx + spacingPx
+
+    val targetIndex = draggingIndex?.let { from ->
+        (from + (dragOffsetPx / slotPx).roundToInt()).coerceIn(0, images.lastIndex)
+    }
+
+    fun finishDrag() {
+        val from = draggingIndex
+        val to = targetIndex
+        draggingIndex = null
+        dragOffsetPx = 0f
+        if (from != null && to != null && from != to) onMove(from, to)
+    }
+
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalAlignment = Alignment.Top
+    ) {
+        itemsIndexed(images, key = { _, item -> item.source.file.absolutePath + item.rotation }) { index, item ->
+            // Local vals: the properties above are delegate-backed, so they cannot
+            // be smart cast inside the when below.
+            val from = draggingIndex
+            val to = targetIndex
+            val isDragging = from == index
+            // Open a gap at the target slot so the drop position is obvious.
+            val shift = when {
+                from == null || to == null -> 0f
+                index == from -> 0f
+                from < to && index in (from + 1)..to -> -1f
+                from > to && index in to until from -> 1f
+                else -> 0f
+            }
+            Box(
+                modifier = Modifier
+                    .testTag("image_tile_$index")
+                    .graphicsLayer {
+                        translationX = if (isDragging) dragOffsetPx else shift * slotPx
+                        if (!isDragging) {
+                            alpha = if (shift != 0f) 0.75f else 1f
+                        }
+                        shadowElevation = if (isDragging) with(density) { 14.dp.toPx() } else 0f
+                        scaleX = if (isDragging) 1.06f else 1f
+                        scaleY = if (isDragging) 1.06f else 1f
+                    }
+                    .zIndex(if (isDragging) 1f else 0f)
+                    .pointerInput(index, images.size) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                draggingIndex = index
+                                dragOffsetPx = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                dragOffsetPx += dragAmount.x
+                            },
+                            onDragEnd = { finishDrag() },
+                            onDragCancel = {
+                                draggingIndex = null
+                                dragOffsetPx = 0f
+                            }
+                        )
+                    }
+            ) {
+                ImageTile(
+                    item = item,
+                    isDragging = isDragging,
+                    // Show the slot this tile will land in, not where it sits now.
+                    positionLabel = if (isDragging) targetIndex else null,
+                    onRemove = { onRemove(index) },
+                    onRotateLeft = { onRotate(index, -90) },
+                    onRotateRight = { onRotate(index, 90) },
+                    onMoveLeft = { if (index > 0) onMove(index, index - 1) },
+                    onMoveRight = { if (index < images.lastIndex) onMove(index, index + 1) }
+                )
+            }
+        }
+        item {
+            AddTile(onClick = onAdd)
+        }
+    }
+}
+
 @Composable
 private fun ImageTile(
     item: SelectedImage,
+    isDragging: Boolean = false,
+    positionLabel: Int? = null,
     onRemove: () -> Unit,
     onRotateLeft: () -> Unit,
     onRotateRight: () -> Unit,
@@ -283,6 +402,17 @@ private fun ImageTile(
                 .height(104.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFFEDF1F7))
+                .then(
+                    if (isDragging) {
+                        Modifier.border(
+                            width = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             if (bitmap != null) {
                 androidx.compose.foundation.Image(
@@ -316,6 +446,22 @@ private fun ImageTile(
                     .clip(RoundedCornerShape(6.dp))
                     .background(Color.Black.copy(alpha = 0.45f))
                     .padding(horizontal = 4.dp, vertical = 1.dp)
+            )
+            // Drag affordance. While dragging it turns into a live slot badge so
+            // the user can see which position the tile will occupy on drop.
+            Text(
+                text = if (positionLabel != null) "${positionLabel + 1}" else "⠿",
+                style = PdfType.caption.copy(fontSize = 9.sp),
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        if (isDragging) MaterialTheme.colorScheme.primary
+                        else Color.Black.copy(alpha = 0.45f)
+                    )
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
             )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

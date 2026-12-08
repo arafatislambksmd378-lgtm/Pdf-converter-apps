@@ -23,8 +23,8 @@ Build, test, lint :: success
 Notice: 33 tests, 0 failures, 0 errors, 0 skipped
 ```
 
-Artifacts on every green run: `app-debug.apk` (installable), `app-release-unsigned.apk`,
-`unit-test-reports`. An **AAB** is produced by `./gradlew :app:bundleRelease` (not run in CI to keep
+Artifacts on every run: **`apk`** (contains `app-debug.apk` — installable — and
+`app-release-unsigned.apk`) and, when something fails, `test-reports` with the JUnit XML. An **AAB** is produced by `./gradlew :app:bundleRelease` (not run in CI to keep
 the pipeline short); release signing requires your own keystore — see §6.
 
 ## 2. What is genuinely implemented (engine + screen + route)

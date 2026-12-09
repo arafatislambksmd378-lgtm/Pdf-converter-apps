@@ -59,7 +59,11 @@ class ImageToPdfEngine {
         }
 
         val options = request.options
-        val doc = PDDocument()
+        // Bounded memory: every embedded image stream above the budget is buffered
+        // in a PDFBox scratch file instead of the heap, so a batch of hundreds of
+        // images costs roughly the image being processed right now, not the sum of
+        // all of them. The exported bytes are unaffected.
+        val doc = PdfIo.newDocument()
         // Grouping decides how many PDF pages are produced. One image per page
         // yields N pages; "imagesPerPage" groups them so the page count is the
         // number of groups (including a possibly incomplete final group), NOT the

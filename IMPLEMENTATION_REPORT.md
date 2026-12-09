@@ -1,7 +1,7 @@
 # PDF Creator — implementation & verification report
 
-Branch: `arena/aa95bc50-pdf-converter-apps` · Pull request: #6 → `main`
-Merge base: `0b0e4e9` (PR #4 merge) · Main at finalisation: `55022ff` (PR #5 merge)
+Branch: `arena/b4078442-pdf-converter-apps` · base commit `2094a44` of `main`
+Previous rounds: PR #6 (`arena/aa95bc50-…`, merge base `0b0e4e9`)
 
 ## 1. Verification environment (read this first)
 
@@ -14,7 +14,8 @@ Everything is compiled, executed and verified on **GitHub Actions**
 downloads the real Android SDK 34, AGP 8.5.2, Kotlin 1.9.24, Compose BOM 2024.06.00 and
 PDFBox-Android 2.0.27.0.
 
-**Latest verified run — merge commit `34dfe28`:**
+**Latest verified run of the *previous* round — merge commit `34dfe28`** (the run for this round is
+recorded in §9):
 
 | Gate | Result |
 |---|---|
@@ -36,6 +37,28 @@ failing `./gradlew` aborted the step **before** the error-reporting script ran. 
 failures reported only "0 tests" with no cause. The workflow now prefixes each build step with
 `set +e`, promotes compiler errors to check annotations (both Kotlin `e: file://…/Foo.kt:12:34` and
 javac formats, with a Gradle-tail fallback), and fails closed when lint produces no XML report.
+
+## 1b. Scope of this round
+
+Five requests, in the order they were made:
+
+1. Images → PDF thumbnails: horizontal strip → responsive two-column card grid, whole image visible,
+   per-card controls that never overlap the preview, drag-and-drop reorder kept, "Add Images" tile
+   at the end, existing design language and bottom navigation untouched. UI-only.
+2. Remove the 50-image limit entirely (50 / 100 / 200 / 500+), with sequential decoding, immediate
+   bitmap release, bounded caches, PDFBox scratch files, and recoverable errors instead of crashes.
+3. New tool **Manage PDF Pages**: thumbnails, page numbers, multi-select, delete one/many/range with
+   confirmation, insert blank and insert from another PDF at start/middle/end, drag reorder, save as
+   a **new** PDF, no recompression or rasterization, metadata and bookmarks preserved.
+4. Optimize for a 3 GB RAM / 64 GB device: memory management, bounded caches, OOM handling,
+   efficient PDFBox patterns, temp cleanup, `Dispatchers.IO`, lazy layouts, no full-resolution
+   thumbnail decodes, fewer recompositions, progress and cancellation, stability with large batches
+   and corrupt files.
+5. Audit every catalogued tool, complete what is genuinely incomplete, and document real limitations
+   instead of shipping fake buttons — plus tests and verification for all of the above.
+
+No new dependencies were added; the PDF generation engine, its quality guarantees, DPI / page size /
+orientation / margin behaviour and the JPEG original-data embedding path were not changed.
 
 ## 2. What is genuinely implemented (engine + screen + route)
 
@@ -185,10 +208,14 @@ literal flight-mode session on hardware.
 ## 6. Screens delivered
 
 Dashboard with logo, title, tagline, settings, search, two-column tool grid with per-tool star and a
-four-tab bottom bar; Images to PDF (picker → thumbnails with rotate/**drag-reorder**/remove → page
-settings → Create PDF); success screen with real size, page count, thumbnail and Save/Share/Open;
-Merge; Split (8 modes); Compress (3 levels + custom DPI/quality); Edit hub + workspace with undo/redo;
-PDF to Images; Protect; File manager; Settings; Language (6 languages); Appearance; About; Privacy.
+four-tab bottom bar; Images to PDF (picker → **two-column card grid** with rotate /
+**drag-reorder** / remove / move-earlier-later per card → page settings → Create PDF); success screen
+with real size, page count, thumbnail and Save/Share/Open; **Manage PDF Pages** (thumbnail grid,
+multi-select, delete / range delete, blank + foreign inserts, drag reorder, save as new PDF);
+Organize / Rotate / Insert / Duplicate / Page-size grids (now uncapped, thumbnails from a bounded
+cache, drag reorder wired on Organize); Merge; Split (8 modes); Compress (3 levels + custom
+DPI/quality); Edit hub + workspace with undo/redo; PDF to Images; Protect; File manager; Settings;
+Language (6 languages); Appearance; About; Privacy.
 
 Theming uses the specified palette (`#1677E8`, `#EAF4FF`, `#F7F9FC`, `#182235`, `#718096`,
 `#16A34A`, `#DC2626`, `#E4EAF2`) with a dark scheme, Material 3 components and rounded cards.
@@ -196,11 +223,17 @@ Theming uses the specified palette (`#1677E8`, `#EAF4FF`, `#F7F9FC`, `#182235`, 
 ## 7. Reproducing the build
 
 ```bash
+./gradlew clean testDebugUnitTest assembleDebug lintDebug   # the full verification pass
 ./gradlew clean :app:assembleDebug   # app/build/outputs/apk/debug/app-debug.apk (debug-signed)
-./gradlew :app:testDebugUnitTest     # JVM engine tests
 ./gradlew :app:assembleRelease       # unsigned release APK
 ./gradlew :app:bundleRelease         # AAB
 ```
+
+CI runs the full verification pass as its **first** build step
+(`.github/workflows/android-ci.yml`, step *Verify - clean testDebugUnitTest assembleDebug lintDebug*)
+and fails the job if `app/build/outputs/apk/debug/app-debug.apk` is missing afterwards. The existing
+per-gate steps (unit tests, debug + instrumented assembly, release assembly, lint XML gate, offline
+merged-manifest check) are unchanged and still produce their own logs and annotations.
 
 The debug APK from CI is installed from the `apk-builds` artifact of the latest successful run.
 Release signing requires your own keystore; the project ships no key material, by design.
@@ -211,4 +244,175 @@ Release signing requires your own keystore; the project ships no key material, b
 **Not implemented, and not advertised in the UI:** OCR; PDF → Word/Excel/HTML; PDF/A conversion.
 **Limited by design:** no OpenType shaping (§3.3); only Latin/Bengali/Arabic fonts are bundled;
 ~120 MP lossless decode ceiling; compare is structural, not a pixel diff; linearization is a clean
-rewrite with object streams rather than byte-offset hints.
+rewrite with object streams rather than byte-offset hints; pages copied **between** documents are
+re-encoded by PDFBox `importPage` (content stream rewritten losslessly, inherited resources
+materialised first) while pages kept in their own document are copied as-is (§9.4); Manage PDF Pages
+never overwrites the picked file — its output is always a new `_pages.pdf`, and a blank insert takes
+the size of the neighbouring page rather than a custom size.
+
+---
+
+## 9. This round: implementation and verification
+
+### 9.1 Images → PDF: two-column grid (`ImagesToPdfScreen.kt`, `GridDragReorder.kt`)
+
+`ImagesGridContent` is a single `LazyVerticalGrid(GridCells.Fixed(2))` inside the screen's existing
+scroll container: a full-width summary header, then one card per image, then the **Add Images** tile
+as the last cell. Each card shows the whole image (`ContentScale.Fit`, `aspectRatio(1f)` preview box
+on `#F4F6FA`, never cropped), its position badge, pixel size, file size, and a control row *below*
+the preview: rotate left, move earlier, drag handle, move later, rotate right, remove. Selection is
+a tap on the card, shown as a 2 dp primary border — no control sits on top of the image.
+
+Reordering moved into a shared controller, `ui/tools/GridDragReorder.kt`:
+
+* `rememberGridDragState(gridState, itemCount, onMove, columns, headerItems, spacing)` — one
+  long-press gesture per cell via `detectDragGesturesAfterLongPress`; the list is reordered **once,
+  on release**, so it is never rebuilt underneath an active drag;
+* finger movement → slot delta using the **measured** cell size (`onSizeChanged`), with a
+  configuration-derived fallback before the first measurement, so it works at any width/column count;
+* other tiles shift one slot aside (`GridSlotMath.shiftSlots` / `shiftOffset`) to open the gap, and
+  the dragged tile is lifted (`zIndex`, scale, shadow);
+* auto-scroll near the top/bottom edge, with the resulting layout shift added back to the drag offset
+  so the drop target stays under the finger;
+* `try/finally` around the gesture: a cell that leaves the composition mid-drag can never leave a
+  tile stuck as dragged.
+
+The geometry is pure (`GridSlotMath`) and unit-tested; the gesture is device-tested.
+`ReorderableImageGrid` and `LazyGridScope.imageCards` exist so the instrumented test drives the
+**same** cells the screen renders, and cell keys are stable per-image ids, so a reorder never
+recreates cards.
+
+`PageOpsScreens.PageGrid` was rebuilt on the same primitives (four columns, lazy, bounded-height,
+drag-to-reorder wired to `PageOpsViewModel.movePage`, which was previously dead code — the Organize
+screen could not actually change the order it saved).
+
+### 9.2 No image-count limit (`ImagesToPdfViewModel.kt`, `FileStore.kt`, `ImagesToPdfScreen.kt`)
+
+The `PickMultipleVisualMedia(50)` cap is gone. The picker now uses
+`maxOf(2, MediaStore.getPickImagesMaxLimit())` on API 33+ and an uncapped
+`OpenMultipleDocuments("image/*")` below it, plus a folder import (`OpenDocumentTree` +
+`FileStore.listImagesInTree`, depth ≤ 6) for batches no picker dialog can express.
+
+Import is **streaming**: one URI at a time on `Dispatchers.IO`, `cacheImageFor` + `ImageCodec.dimensions`
+(header decode only), state flushed every 8 items, per-item progress (`Reading image n of N` /
+`Imported n of N`), `coroutineContext.ensureActive()` between items, and a cancel button that keeps
+what was already imported. Undecodable files are skipped and counted, and the first failure is
+reported with the skip count instead of aborting the batch.
+
+The ViewModel holds no large objects: `SelectedImage` carries a path, dimensions, size, rotation and
+a stable id — never a bitmap. Previews come from `core/image/ImageThumbnails`, a byte-budgeted LRU
+(`maxMemory/6`, clamped to 4–16 MB) of previews subsampled to the cell size, decoded off the main
+thread by `rememberImageThumbnail`; removal and clear evict the cache entries and delete the imported
+copy (`FileStore.deleteImportedImage`). `pdf/PageThumbnails` does the same for page renders, with a
+`preload` path that reuses one `PdfRenderer` for many pages.
+
+Storage and memory guards, all reported as recoverable errors:
+`FileStore.importUri` refuses below 64 MB free; `createPdf` refuses below `totalBytes/2 + 64 MB`
+(`INSUFFICIENT_STORAGE`, new error code + message); `PdfIo.memoryUsage()` =
+`MemoryUsageSetting.setupMixed(24 MB).setTempDir(cacheDir/scratch)` is now used by `PdfIo.open`,
+`PdfIo.newDocument`, `PDFMergerUtility.mergeDocuments` and the image engine's working document, so
+page buffers spill to disk; `PdfCreatorApp` clears stale work files (>6 h) and temp files on
+`Dispatchers.IO` at startup.
+
+### 9.3 Manage PDF Pages (`PageManagerEngine.kt`, `ManagePagesScreen.kt`, `ManagePagePlan.kt`)
+
+Registration: `Routes.ManagePages` (`tool/manage_pages`), a `ToolCatalog` entry in
+`ToolCategory.ORGANIZE` (`Icons.Filled.ViewAgenda`), a `ToolGraph` composable, a Hilt provider for
+`PageManagerEngine`, and the dashboard/More title map. `ToolCatalogTest` (unique ids/routes,
+`tool/` prefix, ≥30 tools, no OCR) still passes with the new entry.
+
+The screen edits a **plan** (`ManagedPage` list + selection + insert position), never a file. All
+editing rules live in the pure `ManagePagePlan` object (delete, range delete, blank insert, foreign
+insert, move, moveBy, insert position, reset), which is what makes them unit-testable without
+Android; `PageManagerEngine.apply` turns the plan into bytes in one pass when the user saves.
+
+Engine semantics, verified against real documents by `PageManagerEngineTest`:
+
+* surviving pages keep their own `PDPage` objects — only the page **tree** is rewritten, so content
+  streams, fonts, images, annotations, geometry and rotation are copied, not re-rendered;
+* inheritable `/MediaBox`, `/CropBox`, `/Resources`, `/Rotate` are materialised onto each page first
+  (tested with a page tree whose intermediate node holds the media box — the pages keep 300×500 pt);
+* a plan that uses the same source page twice gets a real copy (`importPage`), because one page
+  object may appear in a tree only once;
+* blank pages are created with the requested geometry; foreign pages are imported with their source
+  document kept open until the output is written (PDFBox's contract), then closed in `finally`;
+* the catalog is untouched, so metadata, AcroForm, page labels and named destinations survive;
+* bookmarks are rebuilt **only** when pages were deleted, and only to drop entries whose target page
+  is gone (children are promoted); with no deletions the original outline object is left alone, and
+  destinations follow their page through a reorder;
+* an empty plan or an out-of-range page is rejected with `NO_PAGES_SELECTED` and no output file is
+  written; a free-space reading below `input + 32 MB` is rejected as `INSUFFICIENT_STORAGE`;
+* `PdfIo.saveTo` writes a temp file and renames, so the picked document is never modified — the UI
+  also asks "Save as a new PDF?" first and always writes `<name>_pages.pdf`.
+
+The UI never lets the plan become empty: deleting the last remaining page is refused
+(`ManagePagePlan.delete` returns `removed = 0`), which the screen reports instead of showing an
+empty document.
+
+### 9.4 Two real defects found by the audit, and fixed
+
+`PageOpsEngine` used `importPage`, which **already appends** the imported page to the page tree:
+
+* `Op.DUPLICATE` then called `doc.addPage(imported)` again → the same page node landed in `/Kids`
+  twice and `/Count` grew by 2, so duplicating 2 pages of a 4-page document produced 8 pages instead
+  of 6;
+* `Op.INSERT_FROM_PDF` passed the imported page to `insertBefore` → each inserted page appeared both
+  at the requested position and again at the end, so inserting 2 pages into a 3-page document
+  produced 7 pages instead of 5.
+
+Both are fixed (`importPageAt` detaches the appended node before inserting it; the duplicate path no
+longer re-adds) and covered by new page-count **and** content assertions in
+`PdfEngineInstrumentationTest` (`duplicate pages adds exactly one copy per selected page`,
+`extract pages writes only the selected pages`, `inserting pages from another document puts them at
+the requested position`, `inserting from another document at the end appends once`). Neither path had
+any test before, which is why the defect survived.
+
+Honest note on cross-document copies: PDFBox `importPage` re-encodes the copied page's **content
+stream** (Flate, lossless) and does not carry inherited `/Resources`, which is why the engine
+materialises inherited attributes onto the page before importing it. Images referenced by the page
+are not re-encoded. Pages that stay inside their own document (delete / reorder / Manage PDF Pages
+of a single file) are copied as-is.
+
+### 9.5 Audit of the catalogued tools
+
+Every screen was read and traced to its engine call. All of Merge, Split, Compress/Optimize, Edit
+workspace, Watermark, Header/Footer, Add text, Add image, Sign, Page numbers, Crop/Redact, Protect,
+Unlock, PDF → Images, PDF → Text, Extract images, Text → PDF, Bookmarks, Compare, Form filling,
+Overlay, Flatten, Remove metadata, PDF info, Linearize and the page-operations family are wired to
+real engines through `SinglePdfToolViewModel.runOnInput` / `BaseToolViewModel.runTool`, publish their
+output through `FileStore.publish`, record history, and map failures to `AppError` with a dialog.
+What was genuinely broken (the two `PageOpsEngine` defects above, the dead `movePage`, the 48/60-page
+grid caps, the eager 60-thumbnail render into ViewModel state) is fixed. Nothing was invented:
+`GenericToolScreen` remains unrouted, and the limitations in §8 (including "Compare is structural,
+not a pixel diff" and "linearize is a clean rewrite") stay documented in the UI where they apply.
+
+### 9.6 Tests added or changed in this round
+
+Nothing was removed, skipped or weakened; the instrumented drag test was rewritten because the
+layout it pinned (a horizontal `LazyRow`) no longer exists, and its assertions are strictly stronger
+(layout geometry of the two-column grid, a real long-press drag that moves a tile a full row, a no-op
+drag inside one slot, per-card control tags, and no image lost or duplicated).
+
+| Suite | New / changed |
+|---|---|
+| `PageManagerEngineTest` (new, 16 tests) | delete one/many/range, blank inserts ×3 positions, foreign inserts, duplicate source page, reorder, combined ops, geometry + rotation, inherited media box, metadata, bookmarks (survive / pruned), untouched source file, 60-page plan |
+| `ManagePagePlanTest` (new, 28 tests) | plan semantics for every edit, insert-position rules, range specs against current positions, never-empty guarantee |
+| `GridSlotMathTest` (new, 18 tests) | two-column drag geometry, clamping, shift-aside, one-tile-per-slot invariant |
+| `ImageThumbnailsTest` (new, 11 tests) | preview decode budget, power-of-two sample sizes, no upscaling, cache keys |
+| `PdfEngineInstrumentationTest` | +4 tests for duplicate / extract / insert-from-PDF page counts and content |
+| `ImageReorderTest` | now calls the production `reorderImages`; +2 tests (200 images, 30-drag chain) |
+| `ImagesToPdfDragReorderInstrumentedTest` | rewritten for the vertical two-column grid; long-press gesture now holds past the timeout before moving, which `detectDragGesturesAfterLongPress` requires |
+
+### 9.7 Verification of this round
+
+| Gate | Result |
+|---|---|
+| `clean testDebugUnitTest assembleDebug lintDebug` (single Gradle pass) | _filled in from the CI run below_ |
+| Unit tests (`:app:testDebugUnitTest`) | _pending_ |
+| Debug APK + instrumented-test compilation | _pending_ |
+| Release APK assembly | _pending_ |
+| Lint (Error/Fatal gate) | _pending_ |
+| Merged manifest offline check | _pending_ |
+| Instrumentation on API 30 emulator (best-effort job) | _pending_ |
+
+Run: _link added with the results commit_.

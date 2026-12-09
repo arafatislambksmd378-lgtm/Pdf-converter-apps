@@ -9,6 +9,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import androidx.test.core.app.ApplicationProvider
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import org.junit.After
@@ -168,6 +169,86 @@ class PdfEngineInstrumentationTest {
             PageOpsEngine.Request(pdf, output, PageOpsEngine.Op.INSERT_BLANK, blankCount = 3, blankAfterPage = 1)
         )
         assertThat(result.pageCount).isEqualTo(5)
+    }
+
+    @Test
+    fun `duplicate pages adds exactly one copy per selected page`() {
+        val pdf = makePdf("duplicate.pdf", 4, "d")
+        val output = File(dir, "duplicated.pdf")
+        val result = PageOpsEngine().execute(
+            PageOpsEngine.Request(pdf, output, PageOpsEngine.Op.DUPLICATE, pages = listOf(1, 2))
+        )
+        // Two selected pages out of four: 4 + 2 copies, and never one extra copy
+        // per page from a page that ended up in the tree twice.
+        assertThat(result.pageCount).isEqualTo(6)
+        assertThat(PdfIo.pageCount(output)).isEqualTo(6)
+        val texts = pageTexts(output)
+        assertThat(texts.take(4)).containsExactly("d 1", "d 2", "d 3", "d 4").inOrder()
+        assertThat(texts.drop(4)).containsExactly("d 2", "d 3").inOrder()
+    }
+
+    @Test
+    fun `extract pages writes only the selected pages`() {
+        val pdf = makePdf("extract-ops.pdf", 5, "e")
+        val output = File(dir, "extracted.pdf")
+        val result = PageOpsEngine().execute(
+            PageOpsEngine.Request(pdf, output, PageOpsEngine.Op.EXTRACT, pages = listOf(0, 3, 4))
+        )
+        assertThat(result.pageCount).isEqualTo(3)
+        assertThat(pageTexts(output)).containsExactly("e 1", "e 4", "e 5").inOrder()
+    }
+
+    @Test
+    fun `inserting pages from another document puts them at the requested position`() {
+        val pdf = makePdf("insert-base.pdf", 3, "base")
+        val other = makePdf("insert-other.pdf", 3, "other")
+        val output = File(dir, "inserted-ops.pdf")
+        val result = PageOpsEngine().execute(
+            PageOpsEngine.Request(
+                input = pdf,
+                outputFile = output,
+                op = PageOpsEngine.Op.INSERT_FROM_PDF,
+                secondInput = other,
+                insertAt = 1,
+                secondPages = listOf(0, 2)
+            )
+        )
+        // 3 + 2 pages, each inserted page appearing exactly once and in order.
+        assertThat(result.pageCount).isEqualTo(5)
+        assertThat(PdfIo.pageCount(output)).isEqualTo(5)
+        assertThat(pageTexts(output))
+            .containsExactly("base 1", "other 1", "other 3", "base 2", "base 3")
+            .inOrder()
+    }
+
+    @Test
+    fun `inserting from another document at the end appends once`() {
+        val pdf = makePdf("insert-end-base.pdf", 2, "b")
+        val other = makePdf("insert-end-other.pdf", 2, "o")
+        val output = File(dir, "inserted-end.pdf")
+        val result = PageOpsEngine().execute(
+            PageOpsEngine.Request(
+                input = pdf,
+                outputFile = output,
+                op = PageOpsEngine.Op.INSERT_FROM_PDF,
+                secondInput = other,
+                insertAt = 2
+            )
+        )
+        assertThat(result.pageCount).isEqualTo(4)
+        assertThat(pageTexts(output)).containsExactly("b 1", "b 2", "o 1", "o 2").inOrder()
+    }
+
+    /** The text of every page of [file], in page order. */
+    private fun pageTexts(file: File): List<String> {
+        val doc = PdfIo.open(file)
+        try {
+            return (1..doc.numberOfPages).map { page ->
+                PDFTextStripper().apply { startPage = page; endPage = page }.getText(doc).trim()
+            }
+        } finally {
+            doc.close()
+        }
     }
 
     @Test

@@ -35,6 +35,22 @@ class FileStore(private val context: Context) {
     val exportsDir: File by lazy { File(documentsDir, "Exports").apply { mkdirs() } }
     val importsDir: File by lazy { File(context.filesDir, "imports").apply { mkdirs() } }
 
+    /**
+     * Directory for PDFBox scratch files (stream buffers that spill out of RAM).
+     * Registered with [com.arena.pdfcreator.pdf.PdfIo] at application start.
+     */
+    val scratchDir: File by lazy { File(context.cacheDir, "scratch").apply { mkdirs() } }
+
+    /**
+     * Refuse to copy an import when the device is clearly out of space, so the
+     * user gets an actionable error instead of a half-written file or a crash.
+     * A reading of 0 means "the platform did not answer" and is never treated as
+     * full.
+     */
+    private val minFreeBytesForImport = 64L * 1024 * 1024
+
+    fun freeSpaceBytes(dir: File = documentsDir): Long = PdfIo.freeSpaceBytes(dir)
+
     fun area(area: StorageArea): File = when (area) {
         StorageArea.DOCUMENTS -> documentsDir
         StorageArea.TEMP -> tempRoot
@@ -53,6 +69,15 @@ class FileStore(private val context: Context) {
      */
     fun importUri(uri: Uri, dir: File = importsDir, maxBytes: Long = 3L * 1024 * 1024 * 1024): AppResult<File> {
         return try {
+            val free = freeSpaceBytes(dir)
+            if (free in 1 until minFreeBytesForImport) {
+                return AppResult.Failure(
+                    AppError(
+                        AppErrorCode.INSUFFICIENT_STORAGE,
+                        "Only ${free / (1024 * 1024)} MB of free storage left"
+                    )
+                )
+            }
             val name = displayName(uri) ?: "import_${System.currentTimeMillis()}"
             val target = OutputNaming.uniqueFile(dir, name.substringBeforeLast('.'), name.substringAfterLast('.', "bin"))
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -81,6 +106,37 @@ class FileStore(private val context: Context) {
         } catch (e: Exception) {
             AppResult.Failure(AppError(AppErrorCode.UNKNOWN, e.message, e))
         }
+    }
+
+    /**
+     * Lists image documents inside a SAF tree the user granted, sorted by name so
+     * the resulting PDF order is predictable. This is the path for genuinely large
+     * batches: the system photo picker is capped by the platform, a folder is not.
+     *
+     * Directories are walked depth-first; unreadable entries are skipped rather
+     * than failing the whole import.
+     */
+    fun listImagesInTree(treeUri: Uri, maxCount: Int = Int.MAX_VALUE): List<Uri> {
+        val root = runCatching {
+            androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)
+        }.getOrNull() ?: return emptyList()
+        val found = mutableListOf<Pair<String, Uri>>()
+
+        fun walk(dir: androidx.documentfile.provider.DocumentFile, depth: Int) {
+            if (depth > 6 || found.size >= maxCount) return
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            children.forEach { child ->
+                if (found.size >= maxCount) return@forEach
+                when {
+                    child.isDirectory -> walk(child, depth + 1)
+                    child.isFile && child.type?.startsWith("image/") == true ->
+                        found.add((child.name ?: "") to child.uri)
+                }
+            }
+        }
+
+        walk(root, 0)
+        return found.sortedBy { it.first.lowercase() }.map { it.second }
     }
 
     fun displayName(uri: Uri): String? {
@@ -176,6 +232,40 @@ class FileStore(private val context: Context) {
 
     fun clearTemp() {
         tempRoot.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+    }
+
+    /**
+     * Deletes an image copy the app created in [imagesDir] (for example when the
+     * user removes a thumbnail or clears the batch). Files that were not created
+     * by an import — user files handed to the engine directly — are never touched.
+     *
+     * Without this, every image ever selected stays on disk forever, which is how
+     * a 500-image workflow fills up a 64 GB phone.
+     */
+    fun deleteImportedImage(file: File): Boolean = runCatching {
+        val parent = file.parentFile?.canonicalPath ?: return@runCatching false
+        val owned = parent == imagesDir.canonicalPath || parent == importsDir.canonicalPath ||
+            parent.startsWith(tempRoot.canonicalPath + File.separator)
+        if (owned && file.isFile) file.delete() else false
+    }.getOrDefault(false)
+
+    /**
+     * Removes work files older than [maxAgeMillis]: interrupted scratch files,
+     * PDFBox spill files and image copies left behind by a previous session.
+     * Runs on a background thread at application start so temporary files cannot
+     * accumulate across installs of the same document.
+     */
+    fun clearStaleWorkFiles(maxAgeMillis: Long = 6L * 60 * 60 * 1000) {
+        val cutoff = System.currentTimeMillis() - maxAgeMillis
+        runCatching {
+            listOf(tempRoot, scratchDir, imagesDir, importsDir).forEach { root ->
+                root.listFiles()?.forEach { file ->
+                    if (file.lastModified() >= cutoff) return@forEach
+                    if (file.isDirectory) runCatching { file.deleteRecursively() }
+                    else runCatching { file.delete() }
+                }
+            }
+        }
     }
 
     fun cacheSizeBytes(): Long = runCatching {

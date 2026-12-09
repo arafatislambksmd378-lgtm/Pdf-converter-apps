@@ -24,6 +24,7 @@ object Routes {
     const val MergePdf = "tool/merge"
     const val SplitPdf = "tool/split"
     const val PageOrganizer = "tool/pages"
+    const val ManagePages = "tool/manage_pages"
     const val RotatePages = "tool/rotate"
     const val InsertPages = "tool/insert"
     const val DuplicatePages = "tool/duplicate"

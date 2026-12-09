@@ -10,10 +10,10 @@ import java.io.File
  *
  * The Compose gesture itself is verified through
  * [com.arena.pdfcreator.ui.tools.create.ImagesToPdfDragReorderInstrumentedTest];
- * these tests pin the list semantics the gesture relies on: a drag from index A
- * to index B must produce exactly the same result as [ImagesToPdfViewModel.move],
- * the order must survive later add/remove, and PDF creation must consume the
- * reordered list.
+ * these tests pin the list semantics the gesture relies on: a drag from index A to
+ * index B goes through [reorderImages] — the very function
+ * [ImagesToPdfViewModel.move] calls — the order must survive later add/remove, and
+ * PDF creation must consume the reordered list.
  */
 class ImageReorderTest {
 
@@ -34,12 +34,10 @@ class ImageReorderTest {
 
     private fun names(state: ImagesToPdfState) = state.images.map { it.source.displayName }
 
-    /** Pure mirror of the move applied by the drag gesture on release. */
+    /** The move the drag gesture applies on release, through production code. */
     private fun dragged(state: ImagesToPdfState, from: Int, to: Int): ImagesToPdfState {
-        if (from !in state.images.indices || to !in state.images.indices || from == to) return state
-        val list = state.images.toMutableList()
-        list.add(to, list.removeAt(from))
-        return state.copy(images = list)
+        val reordered = reorderImages(state.images, from, to)
+        return if (reordered === state.images) state else state.copy(images = reordered)
     }
 
     @Test
@@ -89,6 +87,31 @@ class ImageReorderTest {
         val reordered = dragged(state("a", "b", "c"), 2, 0)
         val merged = reordered.copy(images = reordered.images + image("new"))
         assertThat(names(merged)).containsExactly("c", "a", "b", "new").inOrder()
+    }
+
+    @Test
+    fun `reordering 200 images keeps every one of them exactly once`() {
+        // The batch sizes the tool is meant to cope with, checked as a list move
+        // rather than as a UI gesture: nothing may be dropped or duplicated.
+        val names = (1..200).map { "img$it" }
+        val start = state(*names.toTypedArray())
+
+        val moved = dragged(start, from = 0, to = 199)
+
+        assertThat(moved.images).hasSize(200)
+        assertThat(names(moved)).containsExactlyElementsIn(names.drop(1) + names.first()).inOrder()
+        assertThat(moved.images.map { it.id }.toSet()).hasSize(200)
+    }
+
+    @Test
+    fun `a long chain of drags never loses an image`() {
+        var current = state(*(1..50).map { "i$it" }.toTypedArray())
+        val seen = current.images.map { it.id }.toSet()
+        repeat(30) { step ->
+            current = dragged(current, from = step % current.images.size, to = (step * 7) % current.images.size)
+        }
+        assertThat(current.images).hasSize(50)
+        assertThat(current.images.map { it.id }.toSet()).isEqualTo(seen)
     }
 
     @Test

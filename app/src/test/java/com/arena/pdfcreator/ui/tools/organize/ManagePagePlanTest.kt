@@ -367,9 +367,11 @@ class ManagePagePlanTest {
     fun `resetting rebuilds the plan from the picked document`() {
         // What "Reset" does on screen: throw the edited plan away and rebuild from
         // the document that was picked, so inserts and deletes are both undone.
+        // deleteRange returns a Deletion (new state + how many were removed), so
+        // the chain continues with its state.
         val edited = ManagePagePlan.insertBlank(plan(4), count = 2, index = 0, nextId = ids())
             .let { ManagePagePlan.move(it, from = 3, to = 2) }
-            .let { ManagePagePlan.deleteRange(it, "1") }
+            .let { ManagePagePlan.deleteRange(it, "1").state }
         assertThat(edited.deletedCount).isEqualTo(1)
         assertThat(edited.insertedCount).isEqualTo(2)
         assertThat(edited.pages).hasSize(5)

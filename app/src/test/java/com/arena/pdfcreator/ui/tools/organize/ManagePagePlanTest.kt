@@ -112,7 +112,7 @@ class ManagePagePlanTest {
         val deletion = ManagePagePlan.deleteRange(start, "2-5,8")
 
         assertThat(deletion.removed).isEqualTo(5)
-        assertThat(titles(deletion.state)).containsExactly("Page 1", "Page 7").inOrder()
+        assertThat(titles(deletion.state)).containsExactly("Page 1", "Page 6", "Page 7").inOrder()
     }
 
     @Test

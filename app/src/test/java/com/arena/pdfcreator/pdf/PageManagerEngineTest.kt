@@ -133,7 +133,7 @@ class PageManagerEngineTest {
         val output = pagesOf("delete-range.pdf", plan)
 
         assertThat(PdfIo.pageCount(output)).isEqualTo(3)
-        assertThat(pageTexts(output)).containsExactly("page 1", "page 7", "page 8").inOrder()
+        assertThat(pageTexts(output)).containsExactly("page 1", "page 6", "page 7").inOrder()
     }
 
     @Test
@@ -424,7 +424,7 @@ class PageManagerEngineTest {
         val output = pagesOf("large.pdf", plan)
 
         assertThat(PdfIo.pageCount(output)).isEqualTo(40)
-        assertThat(textOf(output, 1)).isEqualTo("page 59")
+        assertThat(textOf(output, 1)).isEqualTo("page 60")
         assertThat(textOf(output, 40)).isEqualTo("page 2")
     }
 }

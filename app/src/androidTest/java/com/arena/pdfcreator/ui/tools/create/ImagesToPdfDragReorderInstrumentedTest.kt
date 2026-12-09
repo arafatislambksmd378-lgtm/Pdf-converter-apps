@@ -107,7 +107,9 @@ class ImagesToPdfDragReorderInstrumentedTest {
         assertThat(abs(third.left.value - first.left.value)).isLessThan(2f)
         assertThat(third.top.value).isGreaterThan(first.bottom.value - 1f)
         // Both cells of a row are equally wide.
-        assertThat(abs(first.width.value - second.width.value)).isLessThan(2f)
+        val firstWidth = first.right.value - first.left.value
+        val secondWidth = second.right.value - second.left.value
+        assertThat(abs(firstWidth - secondWidth)).isLessThan(2f)
     }
 
     @Test

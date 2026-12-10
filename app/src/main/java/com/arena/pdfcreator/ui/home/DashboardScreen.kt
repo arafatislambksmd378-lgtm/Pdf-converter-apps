@@ -292,6 +292,7 @@ fun toolTitle(tool: Tool, strings: AppStrings): String = when (tool.id) {
     "edit" -> "Edit PDF"
     "pdf_to_images" -> "PDF to Images"
     "text_to_pdf" -> "Text to PDF"
+    "manage_pages" -> "Manage PDF Pages"
     "reorder_pages" -> "Organize Pages"
     "rotate_pages" -> "Rotate Pages"
     "insert_pages" -> "Insert Pages"

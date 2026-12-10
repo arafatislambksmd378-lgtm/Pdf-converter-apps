@@ -149,7 +149,7 @@ abstract class SinglePdfToolViewModel(
         }
     }
 
-    fun clearInput() {
+    open fun clearInput() {
         _input.value = null
     }
 
@@ -419,6 +419,7 @@ private fun errorMessage(code: String, detail: String?): String {
         "FILE_NOT_READABLE" -> "The file cannot be read. Try picking it again."
         "OUTPUT_WRITE_FAILED" -> "Could not write the output file."
         "OUT_OF_MEMORY" -> "The document is too large for available memory."
+        "INSUFFICIENT_STORAGE" -> "Not enough free storage on this device. Delete a few files and try again."
         "NO_PAGES_SELECTED" -> "Select at least one page."
         "UNSUPPORTED_FORMAT" -> "This format is not supported."
         "NOT_SUPPORTED" -> "This operation is not supported for this document."

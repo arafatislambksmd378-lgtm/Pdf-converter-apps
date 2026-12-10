@@ -23,6 +23,7 @@ import com.arena.pdfcreator.ui.tools.edit.PageNumbersScreen
 import com.arena.pdfcreator.ui.tools.edit.RedactScreen
 import com.arena.pdfcreator.ui.tools.edit.SignPdfScreen
 import com.arena.pdfcreator.ui.tools.edit.WatermarkScreen
+import com.arena.pdfcreator.ui.tools.organize.ManagePagesScreen
 import com.arena.pdfcreator.ui.tools.organize.MergePdfScreen
 import com.arena.pdfcreator.ui.tools.organize.OrganizePagesScreen
 import com.arena.pdfcreator.ui.tools.organize.DuplicatePagesScreen
@@ -124,6 +125,7 @@ fun NavGraphBuilder.toolGraph(
         )
     }
     composable(Routes.PageOrganizer) { OrganizePagesScreen(strings, back, home) }
+    composable(Routes.ManagePages) { ManagePagesScreen(strings, back, home) }
     composable(Routes.InsertPages) { InsertPagesScreen(strings, back, home) }
     composable(Routes.DuplicatePages) { DuplicatePagesScreen(strings, back, home) }
     composable(Routes.PageSize) { PageSizeScreen(strings, back, home) }

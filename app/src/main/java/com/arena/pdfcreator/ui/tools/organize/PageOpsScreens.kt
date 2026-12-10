@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -24,6 +28,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -34,11 +41,13 @@ import com.arena.pdfcreator.domain.DocumentRepository
 import com.arena.pdfcreator.file.FileStore
 import com.arena.pdfcreator.pdf.OutputNaming
 import com.arena.pdfcreator.pdf.PageOpsEngine
-import com.arena.pdfcreator.pdf.PdfToImagesEngine
+import com.arena.pdfcreator.pdf.PageThumbnails
 import com.arena.pdfcreator.ui.designsystem.AppCard
 import com.arena.pdfcreator.ui.designsystem.SecondaryButton
+import com.arena.pdfcreator.ui.designsystem.rememberPageThumbnail
 import com.arena.pdfcreator.ui.i18n.AppStrings
 import com.arena.pdfcreator.ui.theme.PdfType
+import com.arena.pdfcreator.ui.theme.ScreenPadding
 import com.arena.pdfcreator.ui.tools.InfoNote
 import com.arena.pdfcreator.ui.tools.PdfInput
 import com.arena.pdfcreator.ui.tools.PdfPickerCard
@@ -46,6 +55,7 @@ import com.arena.pdfcreator.ui.tools.SinglePdfToolViewModel
 import com.arena.pdfcreator.ui.tools.ToolFeedback
 import com.arena.pdfcreator.ui.tools.ToolResult
 import com.arena.pdfcreator.ui.tools.ToolScreenLayout
+import com.arena.pdfcreator.ui.tools.rememberGridDragState
 import com.arena.pdfcreator.ui.tools.rememberPdfPicker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -54,21 +64,31 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /** Shared page thumbnail grid with selection. */
+/**
+ * What the page grids edit: which original pages are selected, and the order they
+ * will be written in.
+ *
+ * Thumbnails deliberately do not live here. Keeping one bitmap per page in
+ * ViewModel state grows with the document — a 200 page file would hold 200 renders
+ * for the lifetime of the screen. Previews come from the bounded
+ * [PageThumbnails] cache instead, and only for cells the grid actually composes.
+ */
 data class PageSelectionState(
     val selected: Set<Int> = emptySet(),
-    val order: List<Int> = emptyList(),
-    val thumbs: Map<Int, android.graphics.Bitmap> = emptyMap()
+    val order: List<Int> = emptyList()
 )
 
 @HiltViewModel
 class PageOpsViewModel @Inject constructor(
     fileStore: FileStore,
     repository: DocumentRepository,
-    private val engine: PageOpsEngine,
-    private val renderer: PdfToImagesEngine
+    private val engine: PageOpsEngine
 ) : SinglePdfToolViewModel(fileStore, repository) {
 
     private val _selection = MutableStateFlow(PageSelectionState())
@@ -84,19 +104,12 @@ class PageOpsViewModel @Inject constructor(
     fun setBlankCount(count: Int) { _blankCount.value = count.coerceIn(1, 50) }
 
     override fun onDocumentReady(input: PdfInput) {
-        viewModelScope.launch {
-            val pages = (0 until minOf(input.pageCount, 60)).toList()
-            val thumbs = withContext(Dispatchers.IO) {
-                pages.mapNotNull { index ->
-                    renderer.renderPageBitmap(input.local, index, 140)?.let { index to it }
-                }.toMap()
-            }
-            _selection.value = PageSelectionState(
-                selected = emptySet(),
-                order = (0 until input.pageCount).toList(),
-                thumbs = thumbs
-            )
-        }
+        // Every page of the document is addressable, with no cap: nothing is
+        // rendered here, so opening a 500 page file costs a list of indices.
+        _selection.value = PageSelectionState(
+            selected = emptySet(),
+            order = (0 until input.pageCount).toList()
+        )
     }
 
     fun toggle(index: Int) = _selection.update {
@@ -255,11 +268,13 @@ fun OrganizePagesScreen(
                 SecondaryButton("Reset order", viewModel::resetOrder, Modifier.weight(1f))
             }
             PageGrid(
-                pageCount = input!!.pageCount,
-                thumbs = selection.thumbs,
-                labels = selection.order.map { it + 1 }.take(input!!.pageCount),
-                selected = selection.selected
-            ) { index -> viewModel.toggle(selection.order.getOrElse(index) { index }) }
+                file = input!!.local,
+                pages = selection.order,
+                selected = selection.selected,
+                onToggle = { pageIndex -> viewModel.toggle(pageIndex) },
+                // Long-press drag reordering: the saved PDF follows this order.
+                onMove = { from, to -> viewModel.movePage(from, to) }
+            )
 
             AppCard(modifier = Modifier.fillMaxWidth()) {
                 Column {
@@ -317,11 +332,11 @@ fun RotatePagesScreen(
                 SecondaryButton("None", viewModel::clearSelection, Modifier.weight(1f))
             }
             PageGrid(
-                pageCount = input!!.pageCount,
-                thumbs = selection.thumbs,
-                labels = (1..input!!.pageCount).toList(),
-                selected = selection.selected
-            ) { index -> viewModel.toggle(index) }
+                file = input!!.local,
+                pages = selection.order,
+                selected = selection.selected,
+                onToggle = { pageIndex -> viewModel.toggle(pageIndex) }
+            )
             SecondaryButton("Rotate counter-clockwise", {
                 viewModel.run(PageOpsEngine.Op.ROTATE)
             }, Modifier.fillMaxWidth())
@@ -396,11 +411,11 @@ fun DuplicatePagesScreen(
                 SecondaryButton("None", viewModel::clearSelection, Modifier.weight(1f))
             }
             PageGrid(
-                pageCount = input!!.pageCount,
-                thumbs = selection.thumbs,
-                labels = (1..input!!.pageCount).toList(),
-                selected = selection.selected
-            ) { index -> viewModel.toggle(index) }
+                file = input!!.local,
+                pages = selection.order,
+                selected = selection.selected,
+                onToggle = { pageIndex -> viewModel.toggle(pageIndex) }
+            )
         }
     }
     ToolFeedback(tool, strings, viewModel::clearError, viewModel::cancel)
@@ -431,61 +446,114 @@ fun PageSizeScreen(
     ToolFeedback(tool, strings, viewModel::clearError, viewModel::cancel)
 }
 
+/**
+ * Four-column grid of page thumbnails.
+ *
+ * Two things this replaces:
+ *
+ *  * a hard cap (the first 48 pages of a document were shown, the rest
+ *    unreachable) — every page is now a cell of a lazy grid that scrolls on its
+ *    own inside the screen's scroll container, and
+ *  * eager rendering of every thumbnail into ViewModel state — each cell renders
+ *    through the bounded [PageThumbnails] cache at the size it is displayed at,
+ *    only while it is composed.
+ *
+ * [pages] is the display order of original page indices; the badge shows the
+ * position in that order, so a reorder is visible before it is saved. When
+ * [onMove] is given, cells can be dragged to a new position.
+ */
 @Composable
 private fun PageGrid(
-    pageCount: Int,
-    thumbs: Map<Int, android.graphics.Bitmap>,
-    labels: List<Int>,
+    file: File?,
+    pages: List<Int>,
     selected: Set<Int>,
-    onToggle: (Int) -> Unit
+    onToggle: (Int) -> Unit,
+    onMove: ((Int, Int) -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val rows = (0 until pageCount).chunked(4)
-        rows.take(12).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { index ->
-                    val isSelected = selected.contains(index)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(0.72f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .clickable { onToggle(index) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val thumb = thumbs[index]
-                        if (thumb != null) {
-                            androidx.compose.foundation.Image(
-                                bitmap = thumb.asImageBitmap(),
-                                contentDescription = "Page ${index + 1}",
-                                modifier = Modifier.fillMaxWidth(),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Fit
-                            )
-                        } else {
-                            Text("${index + 1}", style = PdfType.caption)
+    if (file == null || pages.isEmpty()) return
+    val columns = 4
+    val spacing = 8.dp
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    // Render previews at the size they are shown at, never larger.
+    val cellWidthPx = with(density) {
+        ((configuration.screenWidthDp.dp - ScreenPadding * 2 - spacing * (columns - 1)) / columns).toPx()
+    }.roundToInt().coerceIn(96, PageThumbnails.MAX_PREVIEW_WIDTH_PX)
+    val rows = ceil(pages.size / columns.toFloat()).toInt().coerceAtLeast(1)
+    val rowHeightDp = with(density) { (cellWidthPx / 0.72f).toDp() } + spacing
+    // Bounded height: a lazy grid needs a definite height inside a scrolling
+    // parent, and the grid scrolls internally once it is taller than this.
+    val gridHeight = (rowHeightDp * rows).coerceIn(240.dp, 560.dp)
+
+    val gridState = rememberLazyGridState()
+    val drag = if (onMove != null) {
+        rememberGridDragState(
+            gridState = gridState,
+            itemCount = pages.size,
+            onMove = onMove,
+            columns = columns,
+            headerItems = 0,
+            spacing = spacing
+        )
+    } else {
+        null
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        state = gridState,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(gridHeight)
+            .testTag("page_ops_grid"),
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalArrangement = Arrangement.spacedBy(spacing)
+    ) {
+        itemsIndexed(pages, key = { _, pageIndex -> pageIndex }) { position, pageIndex ->
+            val isSelected = selected.contains(pageIndex)
+            val isDragging = drag?.isDragging(position) == true
+            val preview = rememberPageThumbnail(file, pageIndex, cellWidthPx)
+            Box(
+                modifier = Modifier
+                    .aspectRatio(0.72f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        when {
+                            isDragging -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
                         }
-                        Text(
-                            "${index + 1}",
-                            style = PdfType.caption.copy(fontSize = 10.sp),
-                            color = Color.White,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.35f))
-                                .padding(1.dp),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                    }
+                    )
+                    .clickable { onToggle(pageIndex) }
+                    .testTag("page_tile_$pageIndex")
+                    .then(drag?.itemModifier(position) ?: Modifier),
+                contentAlignment = Alignment.Center
+            ) {
+                if (preview != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = preview.asImageBitmap(),
+                        contentDescription = "Page ${pageIndex + 1}",
+                        modifier = Modifier.fillMaxWidth(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                    )
+                } else {
+                    Text("${pageIndex + 1}", style = PdfType.caption)
                 }
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                Text(
+                    "${position + 1}",
+                    style = PdfType.caption.copy(fontSize = 10.sp),
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.35f)
+                        )
+                        .padding(1.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
             }
-        }
-        if (pageCount > 48) {
-            Text("Showing the first 48 pages", style = PdfType.caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

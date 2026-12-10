@@ -5,6 +5,7 @@ import com.arena.pdfcreator.core.AppErrorCode
 import com.arena.pdfcreator.core.AppResult
 import com.arena.pdfcreator.core.pdf.PageSizePt
 import com.arena.pdfcreator.core.pdf.PdfInfo
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
@@ -17,6 +18,47 @@ import java.io.RandomAccessFile
  * a network call, and never mutates the source document.
  */
 object PdfIo {
+
+    /**
+     * Main-memory budget for PDFBox stream buffers (parsed object streams, and
+     * the content of every stream we create). Anything above it is spilled to a
+     * scratch file on disk instead of staying in RAM.
+     *
+     * This is the single most important knob for low-memory devices: with the
+     * library default (`setupMainMemoryOnly`) a 500-image export holds every
+     * embedded image stream in the Java heap at once, which is what made large
+     * batches die with OutOfMemoryError on a 3 GB phone. Bounding it keeps peak
+     * memory near the image currently being processed, while small documents
+     * still run entirely in memory (no behaviour change for them).
+     */
+    private const val MAIN_MEMORY_BUDGET_BYTES = 24L * 1024 * 1024
+
+    @Volatile
+    private var scratchDir: File? = null
+
+    /**
+     * Points PDFBox scratch files at an app-owned directory so they are cleaned up
+     * with the rest of the cache. Safe to call more than once; if the directory
+     * cannot be created the library default (java.io.tmpdir) is used instead.
+     */
+    fun initScratch(dir: File) {
+        val ready = runCatching { dir.mkdirs(); dir }.getOrNull()
+        scratchDir = ready?.takeIf { it.isDirectory }
+    }
+
+    /** Memory setting used for every document this app opens or creates. */
+    fun memoryUsage(): MemoryUsageSetting {
+        val setting = MemoryUsageSetting.setupMixed(MAIN_MEMORY_BUDGET_BYTES)
+        scratchDir?.takeIf { it.isDirectory }?.let { setting.setTempDir(it) }
+        return setting
+    }
+
+    /**
+     * Creates an empty document whose stream buffers spill to disk above
+     * [MAIN_MEMORY_BUDGET_BYTES]. Use this instead of `PDDocument()` whenever the
+     * document may hold many or large streams (images, imported pages).
+     */
+    fun newDocument(): PDDocument = PDDocument(memoryUsage())
 
     /** Magic bytes of a PDF header ("%PDF-"). */
     fun looksLikePdf(file: File): Boolean {
@@ -36,7 +78,9 @@ object PdfIo {
         if (!file.exists()) throw PdfFileException(AppErrorCode.FILE_NOT_FOUND, file.name)
         if (!file.canRead()) throw PdfFileException(AppErrorCode.FILE_NOT_READABLE, file.name)
         if (!looksLikePdf(file)) throw PdfFileException(AppErrorCode.INVALID_PDF, file.name)
-        return PDDocument.load(file, password)
+        // Bounded memory: streams above the budget are buffered in a scratch file
+        // instead of the heap, so a large document cannot exhaust a small device.
+        return PDDocument.load(file, password, memoryUsage())
     }
 
     fun openSafely(file: File, password: String = ""): AppResult<PDDocument> = try {
@@ -92,6 +136,15 @@ object PdfIo {
     }
 
     fun pageCount(file: File): Int = open(file).use { it.numberOfPages }
+
+    /**
+     * Free bytes on the volume that holds [dir]. Returns 0 when the platform
+     * cannot answer (which callers must treat as "unknown", never as "full").
+     */
+    fun freeSpaceBytes(dir: File): Long = runCatching {
+        val target = if (dir.isDirectory) dir else (dir.parentFile ?: dir)
+        android.os.StatFs(target.absolutePath).availableBytes
+    }.getOrDefault(0L)
 
     /** Saves to a brand new file, never overwriting an existing source. */
     fun saveTo(doc: PDDocument, output: File) {

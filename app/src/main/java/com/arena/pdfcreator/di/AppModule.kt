@@ -17,6 +17,7 @@ import com.arena.pdfcreator.pdf.EditEngine
 import com.arena.pdfcreator.pdf.ExtractEngine
 import com.arena.pdfcreator.pdf.ImageToPdfEngine
 import com.arena.pdfcreator.pdf.MergePdfEngine
+import com.arena.pdfcreator.pdf.PageManagerEngine
 import com.arena.pdfcreator.pdf.PageOpsEngine
 import com.arena.pdfcreator.pdf.PdfInspector
 import com.arena.pdfcreator.pdf.PdfToImagesEngine
@@ -66,6 +67,7 @@ object AppModule {
     @Provides @Singleton fun provideMergeEngine(): MergePdfEngine = MergePdfEngine()
     @Provides @Singleton fun provideSplitEngine(): SplitPdfEngine = SplitPdfEngine()
     @Provides @Singleton fun providePageOpsEngine(): PageOpsEngine = PageOpsEngine()
+    @Provides @Singleton fun providePageManagerEngine(): PageManagerEngine = PageManagerEngine()
     @Provides @Singleton fun provideCompressEngine(): CompressEngine = CompressEngine()
     @Provides @Singleton fun providePdfToImagesEngine(): PdfToImagesEngine = PdfToImagesEngine()
     @Provides @Singleton fun provideEditEngine(): EditEngine = EditEngine()

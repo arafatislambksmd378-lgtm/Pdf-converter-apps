@@ -41,7 +41,7 @@ class MergePdfEngine {
             merger.addSource(file)
             progress.onProgress(ProcessingProgress(index + 1, request.inputs.size, "merge ${index + 1}"))
         }
-        merger.mergeDocuments(null)
+        merger.mergeDocuments(PdfIo.memoryUsage())
         if (!output.exists() || output.length() == 0L) {
             throw PdfFileException(com.arena.pdfcreator.core.AppErrorCode.OUTPUT_WRITE_FAILED, output.name)
         }
@@ -142,7 +142,7 @@ class SplitPdfEngine {
             groups.forEachIndexed { index, (name, pages) ->
                 cancellation.checkCancelled()
                 val target = OutputNaming.uniqueFile(request.outputDir, "${base}_$name")
-                PDDocument().use { out ->
+                PdfIo.newDocument().use { out ->
                     pages.forEach { pageIndex -> out.importPage(doc.getPage(pageIndex)) }
                     PdfIo.saveTo(out, target)
                 }
@@ -222,7 +222,7 @@ class PageOpsEngine {
                 Op.REORDER -> {
                     val order = request.pages.filter { it in 0 until total }
                     require(order.isNotEmpty()) { "No pages selected" }
-                    PDDocument().use { out ->
+                    PdfIo.newDocument().use { out ->
                         order.forEach { out.importPage(doc.getPage(it)) }
                         PdfIo.saveTo(out, request.outputFile)
                     }
@@ -231,7 +231,7 @@ class PageOpsEngine {
                 Op.EXTRACT -> {
                     val pages = request.pages.filter { it in 0 until total }
                     require(pages.isNotEmpty()) { "No pages selected" }
-                    PDDocument().use { out ->
+                    PdfIo.newDocument().use { out ->
                         pages.forEach { out.importPage(doc.getPage(it)) }
                         PdfIo.saveTo(out, request.outputFile)
                     }
@@ -249,8 +249,10 @@ class PageOpsEngine {
                     val targets = request.pages.ifEmpty { PageRange.all(total) }
                     targets.filter { it in 0 until total }.forEach { index ->
                         cancellation.checkCancelled()
-                        val imported = doc.importPage(doc.getPage(index))
-                        doc.addPage(imported)
+                        // importPage already appends the copy to the page tree; calling
+                        // addPage again would leave the same page in the tree twice and
+                        // grow the document by two pages per duplicate.
+                        doc.importPage(doc.getPage(index))
                     }
                     PdfIo.saveTo(doc, request.outputFile)
                     return result(request, doc.numberOfPages)
@@ -275,7 +277,7 @@ class PageOpsEngine {
                         var cursor = at
                         source.filter { it in 0 until other.numberOfPages }.forEach { index ->
                             cancellation.checkCancelled()
-                            insertPage(doc, doc.importPage(other.getPage(index)), cursor)
+                            importPageAt(doc, other.getPage(index), cursor)
                             cursor++
                         }
                         PdfIo.saveTo(doc, request.outputFile)
@@ -293,6 +295,21 @@ class PageOpsEngine {
     private fun insertPage(doc: PDDocument, page: PDPage, index: Int) {
         val tree = doc.pages
         if (index >= tree.count) tree.add(page) else tree.insertBefore(page, tree[index])
+    }
+
+    /**
+     * Copies a page from another document into [doc] and leaves it at [index].
+     *
+     * `importPage` appends the new page to the page tree itself, so passing its
+     * result straight to `insertBefore` would put the same page node in the tree
+     * twice — once at the requested position and once at the end. The appended
+     * node is detached first, then inserted where the caller wants it.
+     */
+    private fun importPageAt(doc: PDDocument, page: PDPage, index: Int): PDPage {
+        val imported = doc.importPage(page)
+        doc.pages.remove(imported)
+        insertPage(doc, imported, index)
+        return imported
     }
 
     private fun result(request: Request, pages: Int) = PdfOperationResult(

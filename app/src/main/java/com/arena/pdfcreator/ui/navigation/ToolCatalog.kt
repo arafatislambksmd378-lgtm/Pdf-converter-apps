@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.TextSnippet
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Wysiwyg
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -91,6 +92,7 @@ object ToolCatalog {
         Tool("text_to_pdf", Routes.TextToPdf, "tool_text_to_pdf", Icons.Filled.TextSnippet, AccentCreate, ToolCategory.CREATE),
 
         // Organize
+        Tool("manage_pages", Routes.ManagePages, "tool_manage_pages", Icons.Filled.ViewAgenda, AccentOrganize, ToolCategory.ORGANIZE),
         Tool("reorder_pages", Routes.PageOrganizer, "tool_reorder_pages", Icons.Filled.Wysiwyg, AccentOrganize, ToolCategory.ORGANIZE),
         Tool("rotate_pages", Routes.RotatePages, "tool_rotate_pages", Icons.Filled.Rotate90DegreesCw, AccentOrganize, ToolCategory.ORGANIZE),
         Tool("insert_pages", Routes.InsertPages, "tool_insert_pages", Icons.Filled.PostAdd, AccentOrganize, ToolCategory.ORGANIZE),

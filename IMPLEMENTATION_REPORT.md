@@ -459,6 +459,10 @@ at `dcd50e1` passed the full rehearsal with `com.arena.pdfcreator` 1.0.1, codes 
 * `adb install --abi arm64-v8a app.apk` and launch also passed using the AVD's native bridge.
   This is not a physical ARM phone test. The temporary test signer is not a release identity.
 
+One separate push run showed Android's **Pixel Launcher isn't responding** dialog over an app that
+had installed and launched. That dialog belongs to the launcher. The test now dismisses it with
+**Wait** only. It never selects Close app and never skips the dashboard or activity assertion.
+
 The release pipeline and its verification conditions are described in
 [README §6](README.md#6-install-build-and-release); the evidence for any particular distribution is
 linked from that release, not inferred from a Gradle build.

@@ -447,8 +447,10 @@ a 52-image SAF import with 51-page export. This run stopped at the **test select
 placeholder, which isn't exposed as text to UI Automator. The test now enters Manage PDF Pages via
 All Tools. These were not distributable binaries.
 
-[PR #10 Android 14 ADB run](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48938569144/job/150517743121)
-at `dcd50e1` passed the full rehearsal with `com.arena.pdfcreator` 1.0.1, codes 1 → 2:
+[PR #10 Android 14 ADB run](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48954115106/job/150568035522)
+at `659922d` passed the full rehearsal with `com.arena.pdfcreator` 1.0.1, codes 1 → 2. The same
+commit passed 148 JVM tests and 19 device tests on each of APIs 30 and 34; its publish job skipped
+because no owner signing secrets exist yet:
 
 * `adb install -r app.apk` → `Success`, cold launch `Status: ok`, dashboard resumed.
 * Installed the lower-code fixture and launched it, then `adb install -r app.apk` → `Success`
@@ -459,9 +461,12 @@ at `dcd50e1` passed the full rehearsal with `com.arena.pdfcreator` 1.0.1, codes 
 * `adb install --abi arm64-v8a app.apk` and launch also passed using the AVD's native bridge.
   This is not a physical ARM phone test. The temporary test signer is not a release identity.
 
-One separate push run showed Android's **Pixel Launcher isn't responding** dialog over an app that
-had installed and launched. That dialog belongs to the launcher. The test now dismisses it with
-**Wait** only. It never selects Close app and never skips the dashboard or activity assertion.
+A separate run showed Android's **Pixel Launcher isn't responding** dialog, mentioning
+`com.google.android.apps.nexuslauncher`, over an app that had installed and launched. That dialog
+belongs to the launcher. The test now dismisses it with **Wait** only: never **Close app**, and
+never skipping the dashboard or resumed-activity assertion. Releases additionally require the owner
+secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`; the CI check reports
+**Publication blocked** and skips upload when they are absent. It never substitutes a key.
 
 The release pipeline and its verification conditions are described in
 [README §6](README.md#6-install-build-and-release); the evidence for any particular distribution is

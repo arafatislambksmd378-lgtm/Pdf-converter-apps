@@ -279,7 +279,9 @@ fingerprint printed by `keytool` (with or without colons). Protect `main` and th
 setup choose **Actions → Android CI → Run workflow → main**. A push to `main` also runs publication.
 If both secrets are absent, CI explicitly reports **Publication blocked**, verifies the app on the
 emulator only, and skips release signing, APK upload and publication. Partial or invalid credentials
-fail the job. A passing verification-only run is **not** a release.
+fail the job. A passing verification-only run is **not** a release. At `2da6871` this is the
+current state: [main CI](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48957043011)
+passed every build and device check, and correctly skipped publication.
 
 ### What CI verifies
 

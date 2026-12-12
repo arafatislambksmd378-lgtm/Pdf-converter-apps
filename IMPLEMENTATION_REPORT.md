@@ -471,3 +471,30 @@ secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`; the CI check 
 The release pipeline and its verification conditions are described in
 [README §6](README.md#6-install-build-and-release); the evidence for any particular distribution is
 linked from that release, not inferred from a Gradle build.
+
+## 11. Merged verification state
+
+[PR #10](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/pull/10) was merged as
+`2da6871`. [Main CI run 48957043011](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48957043011)
+passed `Build, test, lint`, `Device tests (API 30)` and `Device tests (API 34)` (19/19 each) and the
+Android 14 rehearsal at the merge commit:
+
+* `com.arena.pdfcreator` 1.0.1, code 2, universal `arm64-v8a, armeabi-v7a, x86, x86_64`; v2 + v3.
+* Fresh `adb install -r` → `Success`; cold launch `Status: ok`, dashboard visible and resumed.
+* Lower-code install and launch passed. In-place update to code 2 → `Success` with the same
+  `firstInstallTime`, then launch passed again.
+* 52-image import with two columns, rotation, reordering and deletion → 51 pages; pages and 50 JPEG
+  streams unchanged. Manage PDF Pages insert, reorder, delete and export → 51 pages, both PDFs read
+  back by a separate reader. ARM64 native-bridge install and launch passed.
+
+The publish job was skipped, and the `No release` warning records why: the owner's
+`ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` are not configured. **No signed
+com.arena.pdfcreator APK exists yet.** The merge did not create one and this report does not treat
+the emulator test key as a distribution key. The earlier `apk-latest` debug asset remains reference
+only. After the owner saves both secrets, a run of Android CI on `main` produces the signed
+`android-2` release. Its certificate SHA-256, APK SHA-256 and size are recorded in that run's
+annotations and the release body.
+
+Not verified: any physical Infinix device, its storage, or its previous installation state; and
+behavior on vendor-modified Android. The emulator runs standard Google APIs images with the screen
+at 720×1800. Exact numbers for the shipped APK cannot be stated until it is signed.

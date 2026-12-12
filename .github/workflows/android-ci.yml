@@ -1,8 +1,12 @@
 name: Android CI
 
 on:
+  # main pushes publish a release. Feature branches are verified once by their
+  # pull_request run; pushing an arena/** branch too ran the full four-job,
+  # two-emulator suite twice per commit and left merge state UNSTABLE whenever
+  # either duplicate run hit an unrelated transient failure.
   push:
-    branches: ["arena/**", "main"]
+    branches: ["main"]
   pull_request:
   workflow_dispatch:
 

@@ -71,6 +71,7 @@ def find(label, timeout=35, optional=False):
             continue
         tree = ET.fromstring(xml[xml.index('<hierarchy'):])
         visible = []
+        wait_button = None
         for node in tree.iter('node'):
             for key in ('text', 'content-desc'):
                 value = node.get(key, '').strip()
@@ -78,8 +79,16 @@ def find(label, timeout=35, optional=False):
                     visible.append(value)
                 if value.casefold() == label.casefold() and node.get('enabled') == 'true':
                     return center(node)
+            if (node.get('text') or '').strip().casefold() == 'wait' and node.get('enabled') == 'true':
+                wait_button = center(node)
         if 'Something went wrong' in visible:
             raise RuntimeError(f'App error: {visible}')
+        # A slow API 34 launcher can show its own ANR over the app while the app
+        # is responsive. Keep testing: dismiss with Wait, never Close app.
+        if wait_button and any("isn't responding" in value for value in visible):
+            notice(f'Dismissed a system ANR dialog while waiting for {label!r}')
+            shell(f'input tap {wait_button[0]} {wait_button[1]}')
+            time.sleep(2)
     if optional:
         return None
     raise RuntimeError(f'Expected {label!r}, visible: {visible}')

@@ -306,6 +306,10 @@ candidate goes to publication; the uploaded GitHub asset digest must match befor
 Pull requests and development branches rehearse with an isolated emulator-only key, **never** with
 release secrets, and cannot upload any APK.
 
+A branch is verified **once**, by the `pull_request` run for its commit; pushes to `arena/**`
+branches do not start a second full suite. Only `main` pushes and manual dispatches trigger the
+release path, so a green PR check is the gate for merging and no unreviewed branch can publish.
+
 ### Local development and verification
 
 ```bash

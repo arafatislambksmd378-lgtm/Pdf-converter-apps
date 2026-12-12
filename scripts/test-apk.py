@@ -61,7 +61,7 @@ def center(node):
     return (x1 + x2) // 2, (y1 + y2) // 2
 
 
-def find(label, timeout=35):
+def find(label, timeout=35, optional=False):
     """Use visible text or accessibility descriptions, not fixed coordinates."""
     deadline = time.monotonic() + timeout
     visible = []
@@ -79,7 +79,9 @@ def find(label, timeout=35):
                 if value.casefold() == label.casefold() and node.get('enabled') == 'true':
                     return center(node)
         if 'Something went wrong' in visible:
-            break
+            raise RuntimeError(f'App error: {visible}')
+    if optional:
+        return None
     raise RuntimeError(f'Expected {label!r}, visible: {visible}')
 
 
@@ -96,7 +98,8 @@ def launch(phase):
     find('Images to PDF')
     activities = shell('dumpsys activity activities')
     require(re.search(rf'topResumedActivity=.* {re.escape(APP)}/', activities), 'MainActivity not resumed')
-    notice(f'{phase}: {output} — dashboard visible and resumed')
+    if phase:
+        notice(f'{phase}: {output} — dashboard visible and resumed')
 
 
 def read_pdf(name, work):
@@ -147,11 +150,16 @@ def pdf_tools(work):
     adb('push', str(work / name), picked)
     shell(f'am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{picked}')
     shell(f'am force-stop {APP}')
-    launch('Open tools')
-    tap('Search for tools...')
-    shell('input text manage')
+    launch(None)
+    # The search placeholder is drawn behind an EditText, not exposed to
+    # Android accessibility. Use the actual directory entry instead.
+    tap('All Tools')
     tap('Manage PDF Pages')
     tap('Select PDF files')
+    # DocumentsUI may either start in Recents or restore the last SAF folder.
+    if not find('created.pdf', timeout=7, optional=True):
+        tap('Show roots')
+        tap('Downloads')
     tap('created.pdf')
     find('Save 51-page PDF')
     tap('Start')
@@ -180,7 +188,8 @@ def main():
     require(adb('get-serialno').startswith('emulator-') and shell('getprop ro.kernel.qemu') == '1'
             and shell('getprop ro.build.version.sdk') == '34', 'Requires a disposable Android 14 emulator')
     require(f'package:{APP}' not in shell('pm list packages').splitlines(), 'AVD is not clean')
-    notice(f"API 34 {shell('getprop ro.product.cpu.abilist')}, {shell('df -h /data').splitlines()[-1]}")
+    abis = shell('getprop ro.product.cpu.abilist').split(',')
+    notice(f"API 34 {abis}, {shell('df -h /data').splitlines()[-1]}")
     # Wait for user unlock and first-boot broadcasts, not merely sys.boot_completed.
     shell('am wait-for-broadcast-idle')
     shell('wm dismiss-keyguard')
@@ -194,6 +203,14 @@ def main():
     launch(f'Updated {args.previous} → {args.current}; firstInstallTime unchanged ({before})')
     with tempfile.TemporaryDirectory() as tmp:
         pdf_tools(Path(tmp))
+    # The API 34 Google APIs x86_64 image also has an ARM64 native bridge.
+    # Exercise the ARM binary where advertised, in addition to the default ABI.
+    if 'arm64-v8a' in abis:
+        require('Success' in adb('uninstall', APP), 'Could not reset the AVD for ARM64')
+        output = adb('install', '--abi', 'arm64-v8a', 'app.apk')
+        require('Success' in output.splitlines(), output)
+        require('primaryCpuAbi=arm64-v8a' in shell(f'dumpsys package {APP}'), 'Expected ARM64 install')
+        launch('ARM64 install and launch (emulator native bridge)')
 
 
 if __name__ == '__main__':

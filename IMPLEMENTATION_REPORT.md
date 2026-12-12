@@ -429,10 +429,24 @@ updates targeted the **same** `.debug` ID. A missing certificate and a mismatche
 distinct, reproduced failure modes. There was no failing phone log or physical Infinix test to
 identify which one occurred on that phone. An unchanged code 1 was not a downgrade in these tests.
 
+The old verifier searched for a signature block and a substring of the package name. Neither
+proves a valid signer or exact ID, and shell pipelines could hide verifier errors. The workflow now
+uses `apksigner verify` and `aapt` exit statuses and checks their parsed output and the APK bytes.
+
 The first mandatory [device run](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48936126321)
 also exposed a Canvas error rotating a non-premultiplied PNG, uninitialized PDFBox font assets before
 `MainActivity`, and a dashboard test that matched five favorite buttons. The fixes scope premultiplied
 decoding to Canvas transforms, initialize PDFBox at application start, and check the exact add/remove
-tool IDs. No tests were dropped. The release pipeline and its verification conditions are described in
+tool IDs. The >6 MP path was also passing `null` instead of an alpha stream; it now attaches the
+row-buffered mask. No tests were dropped.
+
+[Run 48937604713](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48937604713)
+recorded 148 JVM tests, 19 device tests on each of APIs 30 and 34, and an Android 14 release-variant
+rehearsal: fresh install, launch, 1 → 2 update without changing the first install time, relaunch and
+a 52-image SAF import with 51-page export. This run stopped at the **test selector** for the search
+placeholder, which isn't exposed as text to UI Automator. The test now enters Manage PDF Pages via
+All Tools. These were not distributable binaries.
+
+The release pipeline and its verification conditions are described in
 [README §6](README.md#6-install-build-and-release); the evidence for any particular distribution is
 linked from that release, not inferred from a Gradle build.

@@ -475,7 +475,7 @@ linked from that release, not inferred from a Gradle build.
 ## 11. Merged verification state
 
 [PR #10](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/pull/10) was merged as
-`2da6871`. [Main CI run 48957043011](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48957043011/api)
+`2da6871`. [Main CI run 48957043011](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48957043011)
 passed `Build, test, lint`, `Device tests (API 30)` and `Device tests (API 34)` (19/19 each) and the
 Android 14 rehearsal at the merge commit:
 

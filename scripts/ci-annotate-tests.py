@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Annotate individual test failures so they are visible without the job log."""
 import glob
+import sys
 import xml.etree.ElementTree as ET
 
 
 def main() -> int:
+    device = '--device' in sys.argv
+    label = 'Device tests' if device else 'Unit tests'
+    results = 'outputs/androidTest-results' if device else 'test-results'
     found = False
-    for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
+    for path in glob.glob(f'app/build/{results}/**/TEST-*.xml', recursive=True):
         try:
             root = ET.parse(path).getroot()
         except Exception:  # noqa: BLE001
@@ -18,7 +22,7 @@ def main() -> int:
                 text = ((failure.get('message') or '') + ' :: ' + (failure.text or '')).replace('\n', ' ')
                 print(f'::error title=Test failed::{name}: {text[:1200]}')
     if not found:
-        print('::error title=Unit tests::A required gate failed before tests could report.')
+        print(f'::error title={label}::A required gate failed before tests could report.')
     return 0
 
 

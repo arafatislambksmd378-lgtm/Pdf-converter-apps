@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Publish unit test totals as a workflow notice, and flag a zero-test run."""
+"""Require real test execution, including when the emulator does not start."""
 import glob
+import sys
 import xml.etree.ElementTree as ET
 
 
 def main() -> int:
+    device = '--device' in sys.argv
+    label = 'Device tests' if device else 'Unit tests'
+    results = 'outputs/androidTest-results' if device else 'test-results'
     tests = failures = errors = skipped = 0
     suites = 0
-    for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
+    for path in glob.glob(f'app/build/{results}/**/TEST-*.xml', recursive=True):
         try:
             root = ET.parse(path).getroot()
         except Exception:  # noqa: BLE001 - partial reports are expected on failure
@@ -20,13 +24,12 @@ def main() -> int:
             skipped += int(suite.get('skipped', 0) or 0)
 
     print(
-        f'::notice title=Unit tests::{tests} tests, {failures} failures, '
+        f'::notice title={label}::{tests} tests, {failures} failures, '
         f'{errors} errors, {skipped} skipped across {suites} suite(s)'
     )
-    if tests == 0:
-        # Zero executed tests almost always means compilation failed, which the
-        # dedicated compile gate reports separately.
-        print('::warning title=Unit tests::No tests were executed.')
+    if tests == 0 or failures or errors or skipped:
+        print(f'::error title={label}::Missing, failed or skipped tests. Check the reports.')
+        return 1
     return 0
 
 

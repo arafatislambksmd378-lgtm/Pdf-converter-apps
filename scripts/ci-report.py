@@ -47,7 +47,7 @@ def main() -> int:
     for raw in lines:
         line = raw.strip()
         m = COMPILER.match(line)
-        if not m:
+        if not m or status == 0:
             continue
         path, lineno, _col, message = m.group(1), m.group(2), m.group(3), m.group(4)
         key = (path, lineno, message)

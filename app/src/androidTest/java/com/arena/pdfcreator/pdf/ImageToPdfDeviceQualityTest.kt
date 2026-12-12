@@ -1,9 +1,12 @@
 package com.arena.pdfcreator.pdf
 
+import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arena.pdfcreator.core.ProgressListener
 import com.arena.pdfcreator.core.image.ImageSource
 import com.arena.pdfcreator.core.image.ImageToPdfOptions
+import com.arena.pdfcreator.file.FileStore
 import com.google.common.truth.Truth.assertThat
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.cos.COSStream
@@ -119,6 +122,55 @@ class ImageToPdfDeviceQualityTest {
             assertThat(image.height).isEqualTo(160)
             assertThat(image.cosObject.getDictionaryObject(COSName.SMASK)).isNotNull()
         }
+    }
+
+    @Test
+    fun streamedPngAboveSixMegapixelsKeepsAlphaAtSourceSize() {
+        // The 3000x2000 fixture is exactly 6 MP, so it misses the > 6 MP branch.
+        val src = File(dir, "large-alpha.png")
+        val bitmap = Bitmap.createBitmap(3001, 2000, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.eraseColor(0x804080ff.toInt())
+            src.outputStream().use { assertThat(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)).isTrue() }
+        } finally {
+            bitmap.recycle()
+        }
+        PDDocument.load(runEngine(source(src), "streamed-alpha.pdf")).use { doc ->
+            val resources = doc.getPage(0).resources!!
+            val image = resources.getXObject(resources.xObjectNames.single()) as PDImageXObject
+            assertThat(image.width).isEqualTo(3001)
+            assertThat(image.height).isEqualTo(2000)
+            val mask = image.cosObject.getDictionaryObject(COSName.SMASK) as COSStream
+            assertThat(mask.getInt(COSName.WIDTH)).isEqualTo(3001)
+            assertThat(mask.getInt(COSName.HEIGHT)).isEqualTo(2000)
+            mask.createInputStream().use { assertThat(it.read()).isEqualTo(128) }
+        }
+    }
+
+    @Test
+    fun sequentialBatchAndPdfScratchSpillOnDevice() {
+        val image = source(copyFixture("jpeg_240x180.jpg"))
+        val output = File(dir, "batch.pdf")
+        val steps = mutableListOf<Int>()
+        ImageToPdfEngine().create(
+            ImageToPdfEngine.Request(List(60) { image }, ImageToPdfOptions(), output),
+            ProgressListener { steps.add(it.done) }
+        )
+        assertThat(steps).containsExactlyElementsIn(1..60).inOrder()
+        assertThat(PdfIo.pageCount(output)).isEqualTo(60)
+
+        // Cross the 24 MiB PDFBox stream budget without allocating a 25 MiB array.
+        val scratch = FileStore(InstrumentationRegistry.getInstrumentation().targetContext).scratchDir
+        val before = scratch.listFiles().orEmpty().toSet()
+        val spill = PdfIo.newDocument().use { doc ->
+            val block = ByteArray(64 * 1024)
+            doc.document.createCOSStream().createRawOutputStream().use { stream ->
+                repeat(25 * 16) { stream.write(block) }
+            }
+            scratch.listFiles().orEmpty().filter { it !in before && it.length() > 0L }
+        }
+        assertThat(spill).isNotEmpty()
+        assertThat(spill.any { it.exists() }).isFalse()
     }
 
     @Test

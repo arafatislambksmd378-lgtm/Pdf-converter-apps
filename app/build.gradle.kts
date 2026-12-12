@@ -13,8 +13,11 @@ android {
         applicationId = "com.arena.pdfcreator"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // CI supplies the next release code (or a lower, never distributed
+        // update fixture). Never reuse versionCode 1 for a new distribution.
+        versionCode = providers.gradleProperty("apkVersionCode").orElse("2").get().toInt()
+            .also { require(it in 1..2_100_000_000) }
+        versionName = providers.gradleProperty("apkVersionName").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         resourceConfigurations += listOf("en", "bn", "ar", "es", "fr", "de")
@@ -23,9 +26,12 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            versionNameSuffix = "-dev"
             isMinifyEnabled = false
         }
         release {
+            // No ABI splits. This unsigned intermediate is aligned and signed
+            // outside Gradle by scripts/sign-apk.sh, never with a fallback key.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

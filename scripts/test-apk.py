@@ -92,6 +92,7 @@ def tap(label):
 def launch(phase):
     output = shell(f'am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {COMPONENT}')
     require('Status: ok' in output, output)
+    print(output, flush=True)
     find('Images to PDF')
     activities = shell('dumpsys activity activities')
     require(re.search(rf'topResumedActivity=.* {re.escape(APP)}/', activities), 'MainActivity not resumed')
@@ -180,9 +181,9 @@ def main():
             and shell('getprop ro.build.version.sdk') == '34', 'Requires a disposable Android 14 emulator')
     require(f'package:{APP}' not in shell('pm list packages').splitlines(), 'AVD is not clean')
     notice(f"API 34 {shell('getprop ro.product.cpu.abilist')}, {shell('df -h /data').splitlines()[-1]}")
-    # A tall phone viewport exposes the first row of per-page controls.
-    shell('wm size 1080x2800')
-    shell('wm density 400')
+    # Wait for user unlock and first-boot broadcasts, not merely sys.boot_completed.
+    shell('am wait-for-broadcast-idle')
+    shell('wm dismiss-keyguard')
     install('app.apk', args.current, 'Fresh install')
     launch('Fresh launch')
     require('Success' in adb('uninstall', APP), 'Failed to reset the emulator')
@@ -200,6 +201,8 @@ if __name__ == '__main__':
         main()
     except Exception as error:
         print('::error title=APK test::' + ' '.join(str(error).splitlines())[:2400], flush=True)
-        if 'emulator-' in adb('get-serialno'):
-            print('::error title=Crash log::' + ' '.join(adb('logcat', '-d', '-b', 'crash').splitlines())[-2200:])
+        if adb('get-serialno').startswith('emulator-'):
+            crashes = adb('logcat', '-d', '-b', 'crash').strip()
+            if crashes:
+                print('::error title=Crash log::' + ' '.join(crashes.splitlines())[:2500])
         sys.exit(1)

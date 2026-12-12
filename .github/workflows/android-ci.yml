@@ -130,7 +130,10 @@ jobs:
       - name: Prepare device tests
         run: |
           sudo chown "$(id -u)" /dev/kvm
-          ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
+          status=0
+          ./gradlew --console=plain --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest > device.log 2>&1 || status=$?
+          python3 scripts/ci-report.py device.log "$status" 'Device test preparation'
+          exit "$status"
       - name: Run instrumentation on emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -153,6 +156,7 @@ jobs:
         with:
           name: instrumentation-results-api-${{ matrix.api }}
           path: |
+            device.log
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
           if-no-files-found: error
@@ -200,13 +204,15 @@ jobs:
         run: |
           echo '::notice::Testing the release variant only. These APKs will NOT be uploaded.'
           # One disposable test fixture for both emulator inputs; never a release key.
-          export ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 32)
+          ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 32)
+          export ANDROID_KEYSTORE_PASSWORD
           store="$RUNNER_TEMP/fixture.p12"
           trap 'rm -f "$store"' EXIT
           keytool -genkeypair -alias pdfcreator -keystore "$store" -storetype PKCS12 \
             -storepass:env ANDROID_KEYSTORE_PASSWORD -keyalg RSA -keysize 2048 \
             -validity 2 -dname 'CN=Android Debug'
-          export ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$store")
+          ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$store")
+          export ANDROID_KEYSTORE_BASE64
           scripts/ci-sign.sh
       - name: Verify binary manifest, universal ABIs, integrity, signatures and signer continuity
         id: verify
@@ -215,6 +221,7 @@ jobs:
         run: scripts/ci-verify.sh
       - name: Install the host-side PDF reader for verification
         run: |
+          ./gradlew --stop
           python3 -m venv "$RUNNER_TEMP/test-env"
           "$RUNNER_TEMP/test-env/bin/pip" install --require-hashes --only-binary=:all: -r scripts/apk-test-requirements.txt
           echo "$RUNNER_TEMP/test-env/bin" >> "$GITHUB_PATH"
@@ -225,6 +232,12 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_4
+          ram-size: 3072M
+          # Set the phone viewport before boot. Resizing/density changes during
+          # Google APIs first boot can make Pixel Launcher block the app with an ANR.
+          pre-emulator-launch-script: |
+            sed -i -E '/^(hw.lcd.(width|height|density)|skin.(name|path))\s*=/d' "$ANDROID_AVD_HOME/test.avd/config.ini"
+            printf '\nhw.lcd.width=720\nhw.lcd.height=1800\nhw.lcd.density=280\nskin.name=720x1800\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -camera-back none
           script: python3 scripts/test-apk.py "$PREVIOUS_CODE" "$VERSION_CODE"
       - name: Check the exact bytes after the emulator test

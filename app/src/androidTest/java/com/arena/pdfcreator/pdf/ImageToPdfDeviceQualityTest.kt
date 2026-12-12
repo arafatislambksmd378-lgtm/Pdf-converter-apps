@@ -109,6 +109,19 @@ class ImageToPdfDeviceQualityTest {
     }
 
     @Test
+    fun rotatedTransparentPngKeepsSoftMaskAndResolution() {
+        val src = copyFixture("alpha_160x120.png")
+        val out = runEngine(source(src, rotation = 90), "rotated-alpha.pdf")
+        PDDocument.load(out).use { doc ->
+            val resources = doc.getPage(0).resources!!
+            val image = resources.getXObject(resources.xObjectNames.single()) as PDImageXObject
+            assertThat(image.width).isEqualTo(120)
+            assertThat(image.height).isEqualTo(160)
+            assertThat(image.cosObject.getDictionaryObject(COSName.SMASK)).isNotNull()
+        }
+    }
+
+    @Test
     fun exifOrientationIsAppliedAtFullResolutionOnDevice() {
         val src = copyFixture("exif_rot90_200x100.jpg")
         assertThat(ImageCodec.orientation(src).rotationDegrees).isEqualTo(90)

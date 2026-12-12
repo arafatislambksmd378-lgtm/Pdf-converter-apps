@@ -210,10 +210,14 @@ class ImageToPdfEngine {
         }
         // decodeFull never subsamples: it either returns full-resolution pixels or
         // throws a clear OUT_OF_MEMORY error. Strip assembly bounds peak memory.
-        val bitmap = ImageCodec.decodeFull(file)
-        val finalBitmap = if (matrix != null) ImageCodec.applyTransform(bitmap, matrix) else bitmap
+        val bitmap = ImageCodec.decodeFull(file, forCanvas = matrix != null)
         return try {
-            LosslessFactory.createFromImage(doc, finalBitmap)
+            val transformed = if (matrix != null) ImageCodec.applyTransform(bitmap, matrix) else bitmap
+            try {
+                LosslessFactory.createFromImage(doc, transformed)
+            } finally {
+                if (transformed !== bitmap) transformed.recycle()
+            }
         } catch (e: OutOfMemoryError) {
             // The image fits the decode budget but the transform/embed step ran out
             // of memory. Surface a clear, actionable error instead of degrading.
@@ -223,8 +227,7 @@ class ImageToPdfEngine {
                     "source image or close other apps and try again."
             )
         } finally {
-            if (finalBitmap !== bitmap) bitmap.recycle()
-            finalBitmap.recycle()
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 

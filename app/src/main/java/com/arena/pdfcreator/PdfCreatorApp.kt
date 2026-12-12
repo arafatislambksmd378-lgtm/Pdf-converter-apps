@@ -4,6 +4,7 @@ import android.app.Application
 import com.arena.pdfcreator.file.FileStore
 import com.arena.pdfcreator.pdf.PdfIo
 import com.arena.pdfcreator.pdf.UnicodeFontProvider
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,8 @@ class PdfCreatorApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // PDF engines can run before MainActivity, including on a cold start.
+        PDFBoxResourceLoader.init(this)
         // Load the bundled OFL Noto fonts once so every text tool (Add Text,
         // Watermark, Header/Footer, Page Numbers, Text-to-PDF) can embed
         // Bengali / Arabic / Latin glyphs instead of falling back to '?'.

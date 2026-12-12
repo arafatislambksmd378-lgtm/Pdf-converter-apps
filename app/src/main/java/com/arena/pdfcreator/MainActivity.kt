@@ -20,7 +20,6 @@ import com.arena.pdfcreator.ui.i18n.LocalStrings
 import com.arena.pdfcreator.ui.i18n.stringsFor
 import com.arena.pdfcreator.ui.navigation.AppNavHost
 import com.arena.pdfcreator.ui.theme.PdfCreatorTheme
-import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -28,7 +27,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        PDFBoxResourceLoader.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             val appViewModel: AppViewModel = hiltViewModel()

@@ -165,9 +165,8 @@ jobs:
     name: Release build and Android 14 install, update and PDF tests
     runs-on: ubuntu-latest
     timeout-minutes: 50
-    env:
-      DISTRIBUTE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     outputs:
+      available: ${{ steps.distribution.outcome == 'success' }}
       sha: ${{ steps.verify.outputs.sha }}
       code: ${{ steps.verify.outputs.code }}
       version: ${{ steps.verify.outputs.version }}
@@ -184,15 +183,35 @@ jobs:
         run: |
           sudo chown "$(id -u)" /dev/kvm
           ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1 >> "$GITHUB_PATH"
+      # Only this main-only step can opt in to release signing. Without a
+      # configured key we still require the full AVD run, but no APK can leave it.
+      - name: Check owner signing setup
+        id: mode
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          HAS_STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          if [[ $HAS_STORE == true && $HAS_PASSWORD == true ]]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          else
+            message='Publication blocked. Set ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD in Settings → Secrets and variables → Actions, then run Android CI on main. See README §6.'
+            echo "::warning title=No release::$message"
+            echo "## $message" >> "$GITHUB_STEP_SUMMARY"
+            if [[ $HAS_STORE != "$HAS_PASSWORD" ]]; then
+              echo '::error::Incomplete signing configuration. Refusing to substitute a signer.'
+              exit 1
+            fi
+          fi
       - name: Assemble release and prepare previous version
         env:
+          DISTRIBUTE: ${{ steps.mode.outputs.enabled == 'true' }}
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci-package.sh
 
-      # A missing or invalid key on main MUST fail. PRs cannot sign with owner
-      # credentials and exercise the same optimized application without publishing.
       - name: Sign with the persistent release identity (main only)
-        if: env.DISTRIBUTE == 'true'
+        id: owner_sign
+        if: steps.mode.outputs.enabled == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -200,7 +219,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: scripts/ci-sign.sh
       - name: Non-distributable emulator rehearsal (no access to release secrets)
-        if: env.DISTRIBUTE == 'false'
+        if: steps.mode.outputs.enabled != 'true'
         run: |
           echo '::notice::Testing the release variant only. These APKs will NOT be uploaded.'
           # One disposable test fixture for both emulator inputs; never a release key.
@@ -217,6 +236,7 @@ jobs:
       - name: Verify binary manifest, universal ABIs, integrity, signatures and signer continuity
         id: verify
         env:
+          DISTRIBUTE: ${{ steps.owner_sign.outcome == 'success' }}
           ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
         run: scripts/ci-verify.sh
       - name: Install the host-side PDF reader for verification
@@ -243,7 +263,8 @@ jobs:
       - name: Check the exact bytes after the emulator test
         run: sha256sum --check app.apk.sha256
       - name: Upload only the verified distribution
-        if: env.DISTRIBUTE == 'true'
+        id: distribution
+        if: steps.owner_sign.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-release
@@ -265,7 +286,7 @@ jobs:
 
   publish-apk:
     name: Publish only the tested APK
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.apk.outputs.available == 'true'
     needs: [build, instrumentation, apk]
     runs-on: ubuntu-latest
     permissions:

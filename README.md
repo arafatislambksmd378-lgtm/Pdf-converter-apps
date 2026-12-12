@@ -277,7 +277,9 @@ keytool -list -v -keystore "$HOME/pdfcreator.p12" -alias pdfcreator
 For an independent pin, set repository **variable** `ANDROID_CERT_SHA256` to the public SHA-256
 fingerprint printed by `keytool` (with or without colons). Protect `main` and the release tags. After
 setup choose **Actions → Android CI → Run workflow → main**. A push to `main` also runs publication.
-Missing credentials fail the signing step; CI cannot issue a substitute release key.
+If both secrets are absent, CI explicitly reports **Publication blocked**, verifies the app on the
+emulator only, and skips release signing, APK upload and publication. Partial or invalid credentials
+fail the job. A passing verification-only run is **not** a release.
 
 ### What CI verifies
 
@@ -296,7 +298,8 @@ source is signed as an update fixture. It is never published.
 `scripts/test-apk.py` installs and launches the candidate on a clean Android 14 AVD, then sets up
 the lower version and updates it with `adb install -r app.apk`. It verifies the installed version,
 first install time, resumed dashboard, folder import of 52 images, grid controls, creation of a
-51-page PDF and Manage PDF Pages edits. A separate host reader checks both PDFs. Only the verified
+51-page PDF and Manage PDF Pages edits. A separate host reader checks both PDFs. When available,
+the AVD's ARM64 native bridge also runs an explicit ARM64 install and launch. Only the verified
 candidate goes to publication; the uploaded GitHub asset digest must match before leaving draft.
 Pull requests and development branches rehearse with an isolated emulator-only key, **never** with
 release secrets, and cannot upload any APK.

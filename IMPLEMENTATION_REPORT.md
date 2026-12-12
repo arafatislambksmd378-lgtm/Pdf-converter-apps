@@ -447,6 +447,18 @@ a 52-image SAF import with 51-page export. This run stopped at the **test select
 placeholder, which isn't exposed as text to UI Automator. The test now enters Manage PDF Pages via
 All Tools. These were not distributable binaries.
 
+[PR #10 Android 14 ADB run](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48938569144/job/150517743121)
+at `dcd50e1` passed the full rehearsal with `com.arena.pdfcreator` 1.0.1, codes 1 → 2:
+
+* `adb install -r app.apk` → `Success`, cold launch `Status: ok`, dashboard resumed.
+* Installed the lower-code fixture and launched it, then `adb install -r app.apk` → `Success`
+  without uninstalling the fixture. First install time unchanged and dashboard resumed again.
+* Loaded 52 images, rotated, reordered, deleted and created 51 pages with full pixel dimensions
+  and 50 byte-identical JPEG streams. Imported that PDF, inserted a blank, reordered and deleted,
+  saved a new 51-page PDF, and verified its contents and the unchanged original.
+* `adb install --abi arm64-v8a app.apk` and launch also passed using the AVD's native bridge.
+  This is not a physical ARM phone test. The temporary test signer is not a release identity.
+
 The release pipeline and its verification conditions are described in
 [README §6](README.md#6-install-build-and-release); the evidence for any particular distribution is
 linked from that release, not inferred from a Gradle build.

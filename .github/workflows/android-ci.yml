@@ -111,16 +111,6 @@ jobs:
         run: python3 scripts/ci-annotate-tests.py
 
       # ---------------------------------------------------------------- artifacts (only after success)
-      - name: Upload debug & release APKs
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-builds
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4

@@ -72,7 +72,7 @@ Tests that pin the behaviour:
   at 72/96/150/200/300/600, rotation page geometry, EXIF detection, full-resolution large-image
   embed, streamed large-image embed, page count for 1/2/3/9 images per page including the
   incomplete final group, and output integrity with unchanged source files.
-* `ImageToPdfDeviceQualityTest` (instrumentation, **executed on an API 30 emulator** in CI) —
+* `ImageToPdfDeviceQualityTest` (instrumentation, required on API 30 and 34 in CI) —
   real PNG alpha as an `SMask`, 90°/180°/270° rotation at full resolution, EXIF rotation
   applied, byte-identical JPEG on device, and Bengali text embedded + extractable.
 
@@ -109,7 +109,7 @@ hundreds of files that no picker dialog can express. The only boundaries are the
 |---|---|
 | Import | one URI at a time, state flushed every 8 items, unreadable files skipped and counted |
 | Previews | downsampled to the cell size and held in one **byte-budgeted LRU cache** (`heap/6`, 4–16 MB) — never one bitmap per image in ViewModel state |
-| Export | images decoded **sequentially** and released after each page; above 6 MP the engine streams rows into the PDF instead of holding a full bitmap; JPEG sources are embedded as original DCT bytes |
+| Export | images decoded **sequentially** and released after each page; above 6 MP the engine streams rows into the PDF instead of allocating a second full RGB buffer; JPEG sources are embedded as original DCT bytes |
 | PDFBox | `MemoryUsageSetting.setupMixed(24 MB)` + a scratch directory in app cache, so page buffers spill to disk instead of the heap |
 | Storage | import refuses below 64 MB free; export refuses below `batch/2 + 64 MB`; a missing-space condition is reported as `INSUFFICIENT_STORAGE`, never a crash |
 | Cleanup | stale working files (>6 h) and temp files are cleared on app start, on `Dispatchers.IO` |
@@ -224,36 +224,101 @@ com.arena.pdfcreator
 
 ---
 
-## 6. Build
+## 6. Install, build and release
+
+### Installing on Android
+
+Use **`app.apk`** from a published `android-<versionCode>` [release](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/releases).
+After the first signed release the [stable APK link](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/releases/latest/download/app.apk)
+points to this file. Each release lists its SHA-256, certificate fingerprint, size, version and CI run.
+No release asset means signing or a gate has not completed. Do **not** install an Actions ZIP, an
+unsigned intermediate, a legacy debug APK or a test APK.
+
+* Release ID: `com.arena.pdfcreator`. Minimum Android 7.0 (API 24); compile/target Android 14
+  (API 34). One APK for ARM64, ARMv7, x86 and x86-64. Photo Picker and the Storage Access Framework
+  handle file access; no network or broad storage permission is needed.
+* The old `com.arena.pdfcreator.debug` is a **separate app**. The release can coexist with it but
+  cannot inherit its private library. Export/share documents **before** removing any old app.
+  To update the release, install the next `app.apk` over it without uninstalling.
+* If Android asks, allow installs from the specific browser or file manager opening the APK.
+  For a precise failure, run `adb install -r app.apk`. `UPDATE_INCOMPATIBLE` means a different
+  signer for that ID: check the certificate; don't wipe the app to hide the error. `NO_CERTIFICATES`
+  means to check the file and download source, not rename it. For `VERSION_DOWNGRADE` use a newer
+  release. For `INSUFFICIENT_STORAGE` check `adb shell df -h /data`.
+
+### One-time owner setup (before publishing)
+
+Only use your existing **release** signing key for an existing distribution. Back up the keystore
+and password separately in secure locations. Never put them in Git, CI artifacts, chat or logs.
+If you have **never** issued a release for this ID, generate a key **once** on a trusted computer:
 
 ```bash
-# Requirements: JDK 17, Android SDK 34
-./gradlew clean testDebugUnitTest assembleDebug lintDebug   # full verification in one pass
-./gradlew clean :app:assembleDebug                          # debug APK only
-./gradlew :app:assembleRelease                              # unsigned release APK
-./gradlew :app:bundleRelease                                # AAB
+keytool -genkeypair -keystore "$HOME/pdfcreator.p12" -storetype PKCS12 -alias pdfcreator \
+  -keyalg RSA -keysize 3072 -validity 14600 -dname 'CN=PDF Creator Release'
 ```
 
-The debug APK lands at `app/build/outputs/apk/debug/app-debug.apk` (application id
-`com.arena.pdfcreator.debug`, minSdk 24).
+Set **repository secrets** under [Settings → Secrets and variables → Actions](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/settings/secrets/actions):
 
-CI (`.github/workflows/android-ci.yml`) runs on every push to an `arena/**` branch and on pull
-requests. Every gate is real — a failure fails the workflow:
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | Base64 of the binary `.p12` or `.jks` file, not a path |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Only if the alias differs from `pdfcreator` |
+| `ANDROID_KEY_PASSWORD` | Only if the private key password differs from the store password |
 
-0. the full verification command in one Gradle invocation
-   (`clean testDebugUnitTest assembleDebug lintDebug`)
-1. unit tests (`:app:testDebugUnitTest`)
-2. debug APK + instrumented-test compilation (`:app:assembleDebug :app:assembleDebugAndroidTest`)
-3. release APK assembly (`:app:assembleRelease`)
-4. lint (`:app:lintDebug`, parsed from the XML report; fails on Error/Fatal)
-5. offline check of the **merged** manifest (fails if `INTERNET` is present)
+For example, from a local checkout with owner-authorized `gh` (the second command prompts):
 
-Compile errors and failing tests are promoted to GitHub check annotations
-(`scripts/ci-report.py`, `scripts/ci-annotate-tests.py`). Build artifacts upload only after the
-build succeeds. A separate best-effort job runs the instrumentation suite on an API 30 emulator
-and reports whether it actually executed.
+```bash
+base64 < "$HOME/pdfcreator.p12" | tr -d '\r\n' | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD
+keytool -list -v -keystore "$HOME/pdfcreator.p12" -alias pdfcreator
+```
 
-`local.properties` must contain `sdk.dir=...` when building from Android Studio.
+For an independent pin, set repository **variable** `ANDROID_CERT_SHA256` to the public SHA-256
+fingerprint printed by `keytool` (with or without colons). Protect `main` and the release tags. After
+setup choose **Actions → Android CI → Run workflow → main**. A push to `main` also runs publication.
+If both secrets are absent, CI explicitly reports **Publication blocked**, verifies the app on the
+emulator only, and skips release signing, APK upload and publication. Partial or invalid credentials
+fail the job. A passing verification-only run is **not** a release.
+
+### What CI verifies
+
+The workflow keeps `./gradlew clean testDebugUnitTest assembleDebug lintDebug`, separate unit,
+debug and instrumented assembly, lint XML and merged manifest checks, and `:app:assembleRelease`.
+Connected tests run on API 30 and 34 with KVM. Missing tests and emulator failures fail CI.
+
+The release job uses the highest published `android-N` plus one, starting at code **2**. Keep the
+release history intact. `apkVersionName` lives in `gradle.properties`. Gradle produces a private
+intermediate only. `scripts/sign-apk.sh` aligns and signs it with v2 and v3 **outside** Gradle;
+`scripts/verify-apk.py` checks the actual compiled manifest, native ELF/ABI coverage, ZIP integrity,
+alignment, signature, certificate and checksum. Both the candidate and the prior downloaded APK must
+verify with the same certificate. For the first distribution only, a lower-code build of the same
+source is signed as an update fixture. It is never published.
+
+`scripts/test-apk.py` installs and launches the candidate on a clean Android 14 AVD, then sets up
+the lower version and updates it with `adb install -r app.apk`. It verifies the installed version,
+first install time, resumed dashboard, folder import of 52 images, grid controls, creation of a
+51-page PDF and Manage PDF Pages edits. A separate host reader checks both PDFs. When available,
+the AVD's ARM64 native bridge also runs an explicit ARM64 install and launch. Only the verified
+candidate goes to publication; the uploaded GitHub asset digest must match before leaving draft.
+Pull requests and development branches rehearse with an isolated emulator-only key, **never** with
+release secrets, and cannot upload any APK.
+
+### Local development and verification
+
+```bash
+# JDK 17, Android SDK 34; specify sdk.dir in local.properties if necessary.
+./gradlew clean testDebugUnitTest assembleDebug lintDebug
+./gradlew :app:connectedDebugAndroidTest  # with a running emulator
+# Deliberately separate dev app: com.arena.pdfcreator.debug (PDF Creator (Dev))
+./gradlew :app:assembleDebug
+
+# Verify a downloaded release (Python 3.11+, SDK Build Tools 35+ on PATH).
+sha256sum -c app.apk.sha256
+python3 scripts/verify-apk.py app.apk  # can also pass --cert-sha256, --version-code, --version-name
+adb install -r app.apk
+adb shell am start -W -n com.arena.pdfcreator/.MainActivity
+```
 
 ---
 
@@ -335,7 +400,7 @@ Current suite (all green in CI):
   just above the cell size, never upscaled, cache keys invalidate on content change.
 * `ToolCatalogTest` — unique ids/routes, all categories populated, search, and that no
   non-functional OCR tool is advertised.
-* `app/src/androidTest` (executed on an API 30 emulator in CI):
+* `app/src/androidTest` (required on API 30 and 34 in CI):
   `DashboardUiTest` (Compose UI), `ImagesToPdfDragReorderInstrumentedTest` (two-column layout
   assertions, a real long-press-and-drag gesture that moves a tile a full row, a no-op drag inside
   one slot, and per-card control tags) and `ImageToPdfDeviceQualityTest` (alpha `SMask`, 90/180/270 rotation, EXIF, JPEG byte

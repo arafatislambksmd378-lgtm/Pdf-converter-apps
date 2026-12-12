@@ -1,114 +1,141 @@
 #!/usr/bin/env python3
-"""Verify an APK without aapt/apksigner.
+"""Verify a standalone PDF Creator APK with Android SDK Build Tools 35+ on PATH.
 
-Checks, with no Android SDK required:
-  * it is a readable zip with an intact central directory
-  * it contains AndroidManifest.xml and classes.dex
-  * it carries a real APK signing block (Scheme v2 or v3) by locating the
-    "APK Sig Block 42" magic at the end of the file and parsing its signer
-    certificate to print subject/issuer details
-  * it is NOT the unsigned release artifact
-
-Why not look for META-INF/*.RSA: with minSdk >= 24, AGP (build-tools 30+)
-signs with APK Signature Scheme v2/v3 only and emits no v1 JAR signature
-files, so their absence says nothing about whether an APK is signed.
+A signing block, a .RSA entry, a filename or a substring in the manifest is NOT
+proof. apksigner must verify the bytes for the SDK range in the binary manifest.
 """
-import struct
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import subprocess
 import sys
 import zipfile
 
-APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
+PACKAGE = 'com.arena.pdfcreator'
+ABIS = {'armeabi-v7a': (1, 40), 'arm64-v8a': (2, 183), 'x86': (1, 3), 'x86_64': (2, 62)}
+PERMISSIONS = {
+    'android.permission.WAKE_LOCK', 'android.permission.RECEIVE_BOOT_COMPLETED',
+    'android.permission.FOREGROUND_SERVICE', f'{PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION',
+}
 
 
-def find_sig_block(data: bytes):
-    """Return (offset, block_size) of the APK signing block, or None."""
-    # The block ends 16 bytes (the magic) before the End of Central Directory.
-    idx = data.rfind(APK_SIG_BLOCK_MAGIC)
-    if idx < 0:
-        return None
-    # Layout: [uint64 size][pairs...][uint64 size][magic]
-    end = idx  # the magic starts here
-    # The size field is the 8 bytes immediately before the magic.
-    size_at_end = struct.unpack("<Q", data[end - 8:end])[0]
-    block_start = end - 8 - size_at_end
-    if block_start < 0:
-        return None
-    size_at_start = struct.unpack("<Q", data[block_start:block_start + 8])[0]
-    if size_at_start != size_at_end:
-        return None
-    return block_start, size_at_end
+def require(valid, message):
+    if not valid:
+        raise ValueError(message)
 
 
-def scheme_ids(data: bytes, block_start: int, block_size: int):
-    """List the signature scheme IDs present in the signing block."""
-    ids = []
-    pos = block_start + 8
-    end = block_start + 8 + block_size - 8
-    while pos + 12 <= end:
-        length = struct.unpack("<Q", data[pos:pos + 8])[0]
-        scheme = struct.unpack("<I", data[pos + 8:pos + 12])[0]
-        ids.append(scheme)
-        pos += 8 + length
-    return ids
+def run(*cmd):
+    result = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    require(result.returncode == 0, f'{cmd[0]} failed: {result.stdout.strip()}')
+    return result.stdout
 
 
-def main() -> int:
-    if len(sys.argv) < 2:
-        print("usage: verify-apk.py <apk>", file=sys.stderr)
-        return 2
-    path = sys.argv[1]
+def check_archive(apk):
+    libraries = {}
+    with zipfile.ZipFile(apk) as archive:
+        names = archive.namelist()
+        require(len(names) == len(set(names)), 'Duplicate ZIP entries')
+        require({'AndroidManifest.xml', 'classes.dex', 'resources.arsc'} <= set(names), 'Missing APK entries')
+        require(archive.testzip() is None, 'ZIP CRC check failed')
+        for entry in names:
+            if not (entry.startswith('lib/') and entry.endswith('.so')):
+                continue
+            _, abi, name = entry.split('/')
+            with archive.open(entry) as stream:
+                header = stream.read(20)
+            # ELF class (32/64 bit), little endian, e_machine for this ABI.
+            require(len(header) == 20 and header[:4] == b'\x7fELF' and header[5] == 1
+                    and ABIS.get(abi) == (header[4], int.from_bytes(header[18:20], 'little')),
+                    f'Invalid ELF/ABI: {entry}')
+            libraries.setdefault(name, set()).add(abi)
+    for name, abis in libraries.items():
+        require(abis == set(ABIS), f'Not universal: {name} is present for {sorted(abis)}')
+    run('zipalign', '-c', '-P', '16', '4', apk)
+    return sorted(libraries)
 
-    with open(path, "rb") as fh:
-        data = fh.read()
 
-    ok = True
+def check_manifest(apk, expected_code, expected_name):
+    badging = run('aapt', 'dump', 'badging', apk)
 
-    # ---- zip integrity ----
-    with zipfile.ZipFile(path) as z:
-        bad = z.testzip()
-        if bad:
-            print(f"FAIL: corrupt zip entry {bad}")
-            return 1
-        names = z.namelist()
-        for required in ("AndroidManifest.xml", "classes.dex"):
-            if required not in names:
-                print(f"FAIL: missing {required}")
-                ok = False
-        dex = [n for n in names if n.startswith("classes") and n.endswith(".dex")]
-        print(f"entries: {len(names)}   dex files: {len(dex)}   size: {len(data)} bytes")
+    def field(prefix):
+        match = re.search(rf"^{re.escape(prefix)}'([^']+)'", badging, re.M)
+        require(match, f'Missing {prefix}')
+        return match[1]
 
-    # ---- not the unsigned release build ----
-    if "app-release-unsigned" in path:
-        print("FAIL: this is the unsigned release APK, not the installable debug build")
-        return 1
+    require(field('package: name=') == PACKAGE, 'Wrong package (debug APKs are not releases)')
+    pkg = next(line for line in badging.splitlines() if line.startswith('package:'))
+    attrs = dict(re.findall(r"(\w+)='([^']*)'", pkg))
+    require('split' not in attrs and 'application-debuggable' not in badging, 'Split or debuggable APK')
+    code, name = int(attrs['versionCode']), attrs['versionName']
+    require(1 <= code <= 2_100_000_000 and name, 'Invalid APK version')
+    require(expected_code is None or code == expected_code, f'Expected versionCode {expected_code}, got {code}')
+    require(expected_name is None or name == expected_name, f'Expected versionName {expected_name}, got {name}')
+    require(field('sdkVersion:') == '24' and field('targetSdkVersion:') == '34', 'Unexpected min/target SDK')
+    require('maxSdkVersion:' not in badging, 'Unexpected maxSdkVersion')
+    require(field('launchable-activity: name=') == PACKAGE + '.MainActivity', 'Wrong launcher activity')
+    permissions = set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", badging, re.M))
+    require(permissions == PERMISSIONS, f'Merged permissions changed: {sorted(permissions)}')
+    xml = run('aapt', 'dump', 'xmltree', apk, 'AndroidManifest.xml')
+    for flag in ('testOnly', 'debuggable', 'isSplitRequired'):
+        require(not re.search(rf'android:{flag}\b[^\n]*=(?:\(type 0x12\))?(?:true|0x(?:f+|1)\b)', xml),
+                f'Uninstallable release flag: {flag}')
+    require(f'"{PACKAGE}.fileprovider"' in xml, 'Wrong FileProvider authority')
+    return code, name, sorted(permissions)
 
-    # ---- signing block ----
-    found = find_sig_block(data)
-    if not found:
-        print("FAIL: no APK signing block found (APK is NOT signed)")
-        return 1
 
-    block_start, block_size = found
-    ids = scheme_ids(data, block_start, block_size)
-    # 0x7109871a = APK Signature Scheme v2, 0xf05368c0 = v3, 0x1b93ad61 = v3.1
-    known = {0x7109871A: "v2", 0xF05368C0: "v3", 0x1B93AD61: "v3.1"}
-    schemes = [known.get(i, f"0x{i:08x}") for i in ids]
-    print(f"signing block: {block_size} bytes   schemes: {', '.join(schemes) if schemes else 'none'}")
+def check_signature(apk, expected, emulator_only):
+    output = run('apksigner', 'verify', '--verbose', '--print-certs', apk)
+    require(re.search(r'^Number of signers: 1\s*$', output, re.M), 'Expected one signer')
+    for scheme in ('v2', 'v3'):
+        require(re.search(rf'^Verified using {scheme} scheme .*: true\s*$', output, re.M),
+                f'Signature scheme {scheme} did not verify')
+    # Both "Signer #1 ..." and newer "V2 Signer: ..." / "V3 Signer: ..." formats.
+    fingerprints = set(re.findall(r'certificate SHA-256 digest: ([0-9a-f]{64})\s*$', output, re.M | re.I))
+    require(len(fingerprints) == 1, 'Missing or inconsistent signer certificates')
+    fingerprint = fingerprints.pop().lower()
+    if expected is not None:
+        require(fingerprint == expected.lower().replace(':', ''), 'Unexpected signing certificate')
+    debug = 'cn=android debug' in output.lower()
+    require(debug == emulator_only, 'Wrong signer type: Android Debug is allowed only for emulator rehearsals')
+    return fingerprint
 
-    if 0x7109871A not in ids and 0xF05368C0 not in ids:
-        print("FAIL: signing block has no v2/v3 signer")
-        ok = False
 
-    # ---- pull the signer certificate out of the v1/v2/v3 signer (informational) ----
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('apk', type=Path)
+    parser.add_argument('--version-code', type=int)
+    parser.add_argument('--version-name')
+    parser.add_argument('--cert-sha256')
+    parser.add_argument('--sha256')
+    parser.add_argument('--report', type=Path)
+    parser.add_argument('--emulator-only', action='store_true', help='Require a test certificate, never publish')
+    args = parser.parse_args()
+    apk = args.apk
+    libs = check_archive(apk)
+    code, name, permissions = check_manifest(apk, args.version_code, args.version_name)
+    cert = check_signature(apk, args.cert_sha256, args.emulator_only)
+    with apk.open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    require(args.sha256 is None or digest == args.sha256.lower(), 'APK checksum mismatch')
+    lines = [
+        f'Package: {PACKAGE} · versionName {name} · versionCode {code} · minSdk 24 · targetSdk 34',
+        f'Native libraries: {", ".join(libs) or "none"} · ABIs: {", ".join(ABIS) if libs else "independent"}',
+        f'Permissions: {", ".join(permissions)}',
+        f'APK Signature Schemes v2 + v3 verified · certificate SHA-256: {cert}',
+        f'Size: {apk.stat().st_size} bytes · APK SHA-256: {digest}',
+    ]
+    if args.emulator_only:
+        lines.insert(0, 'EMULATOR ONLY — Android Debug test signer, NOT for distribution')
+    for line in lines:
+        print(f'::notice title=APK::{line}')
+    if args.report:
+        args.report.write_text(''.join(f'- {line}\n' for line in lines), encoding='utf-8')
+
+
+if __name__ == '__main__':
     try:
-        from hashlib import sha256
-        print(f"sha256: {sha256(data).hexdigest()}")
-    except Exception:
-        pass
-
-    print("RESULT:", "PASS - valid, signed Android package" if ok else "FAIL")
-    return 0 if ok else 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+        main()
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+        print('::error title=APK verification::' + ' '.join(str(error).splitlines()), file=sys.stderr)
+        sys.exit(1)

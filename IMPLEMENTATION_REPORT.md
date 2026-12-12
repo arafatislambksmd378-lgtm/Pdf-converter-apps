@@ -1,6 +1,6 @@
 # PDF Creator — implementation & verification report
 
-Branch: `arena/b4078442-pdf-converter-apps` · base commit `2094a44` of `main`
+Historical feature report for PR #9 (base `2094a44`). See §10 for the installation investigation and [README §6](README.md#6-install-build-and-release) for current signing and delivery.
 Previous rounds: PR #6 (`arena/aa95bc50-…`, merge base `0b0e4e9`)
 
 ## 1. Verification environment (read this first)
@@ -26,7 +26,7 @@ recorded in §9):
 | Merged manifest offline check | **INTERNET-free** |
 | Instrumentation tests on API 30 emulator | **executed, success** |
 
-Artifacts: `apk-builds` (`app-debug.apk`, `app-release-unsigned.apk`) and `reports`
+Historical artifacts only (do **not** install): `apk-builds` (`app-debug.apk`, `app-release-unsigned.apk`) and `reports`
 (JUnit XML, lint HTML/XML, `*.log`).
 
 ### A defect in the *old* CI that hid every failure
@@ -235,8 +235,7 @@ and fails the job if `app/build/outputs/apk/debug/app-debug.apk` is missing afte
 per-gate steps (unit tests, debug + instrumented assembly, release assembly, lint XML gate, offline
 merged-manifest check) are unchanged and still produce their own logs and annotations.
 
-The debug APK from CI is installed from the `apk-builds` artifact of the latest successful run.
-Release signing requires your own keystore; the project ships no key material, by design.
+The historical `apk-builds` download was retired. Only a signed and device-verified `app.apk` from a versioned release is intended for installation.
 
 ## 8. Honest status list
 
@@ -403,16 +402,72 @@ drag inside one slot, per-card control tags, and no image lost or duplicated).
 | `ImageReorderTest` | now calls the production `reorderImages`; +2 tests (200 images, 30-drag chain) |
 | `ImagesToPdfDragReorderInstrumentedTest` | rewritten for the vertical two-column grid; long-press gesture now holds past the timeout before moving, which `detectDragGesturesAfterLongPress` requires |
 
-### 9.7 Verification of this round
+### 9.7 PR #9 results
 
-| Gate | Result |
+[PR #9 merge run](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48459183352)
+passed the combined Gradle command, 148 JVM tests, debug and instrumentation assembly, unsigned
+release assembly, lint and the offline check. The API 30 job **timed out waiting for the emulator
+to boot**. `continue-on-error` on the job and step hid that failure. This run is not evidence of
+an install, launch or device test pass.
+
+## 10. Installation investigation
+
+[Android 14 reproduction with the original downloads](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48935811872/job/150508732699)
+used the recorded SHA-256 digests of the archives and the public `d21c041` asset. The latter was
+28,158,316 bytes, SHA-256 `57a0c69eb58f93736ed4b597ee2869585fb0f8e7b905fc63e40d79385da9ead9`.
+
+| API 34 AVD, `adb install -r` | Observed result |
 |---|---|
-| `clean testDebugUnitTest assembleDebug lintDebug` (single Gradle pass) | _filled in from the CI run below_ |
-| Unit tests (`:app:testDebugUnitTest`) | _pending_ |
-| Debug APK + instrumented-test compilation | _pending_ |
-| Release APK assembly | _pending_ |
-| Lint (Error/Fatal gate) | _pending_ |
-| Merged manifest offline check | _pending_ |
-| Instrumentation on API 30 emulator (best-effort job) | _pending_ |
+| Original unsigned release (base ID) | `INSTALL_PARSE_FAILED_NO_CERTIFICATES`; `apksigner` exit 1 |
+| PR #8 debug installed, then PR #9 GitHub Release debug | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (signatures differ) |
+| PR #9 build job debug installed, then PR #9 release job debug **from the same workflow** | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (signatures differ) |
+| PR #9 release job debug with no previous copy | `Success`, cold launch `Status: ok`, `MainActivity` resumed |
 
-Run: _link added with the results commit_.
+Both variants were version 1.0 (code 1), SDK 24/34, with ARM64, ARMv7, x86 and x86-64 libraries.
+Different application IDs are different apps, not a signature conflict. The actual conflicting
+updates targeted the **same** `.debug` ID. A missing certificate and a mismatched signer are two
+distinct, reproduced failure modes. There was no failing phone log or physical Infinix test to
+identify which one occurred on that phone. An unchanged code 1 was not a downgrade in these tests.
+
+The old verifier searched for a signature block and a substring of the package name. Neither
+proves a valid signer or exact ID, and shell pipelines could hide verifier errors. The workflow now
+uses `apksigner verify` and `aapt` exit statuses and checks their parsed output and the APK bytes.
+
+The first mandatory [device run](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48936126321)
+also exposed a Canvas error rotating a non-premultiplied PNG, uninitialized PDFBox font assets before
+`MainActivity`, and a dashboard test that matched five favorite buttons. The fixes scope premultiplied
+decoding to Canvas transforms, initialize PDFBox at application start, and check the exact add/remove
+tool IDs. The >6 MP path was also passing `null` instead of an alpha stream; it now attaches the
+row-buffered mask. No tests were dropped.
+
+[Run 48937604713](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48937604713)
+recorded 148 JVM tests, 19 device tests on each of APIs 30 and 34, and an Android 14 release-variant
+rehearsal: fresh install, launch, 1 → 2 update without changing the first install time, relaunch and
+a 52-image SAF import with 51-page export. This run stopped at the **test selector** for the search
+placeholder, which isn't exposed as text to UI Automator. The test now enters Manage PDF Pages via
+All Tools. These were not distributable binaries.
+
+[PR #10 Android 14 ADB run](https://github.com/arafatislambksmd378-lgtm/Pdf-converter-apps/actions/runs/48954115106/job/150568035522)
+at `659922d` passed the full rehearsal with `com.arena.pdfcreator` 1.0.1, codes 1 → 2. The same
+commit passed 148 JVM tests and 19 device tests on each of APIs 30 and 34; its publish job skipped
+because no owner signing secrets exist yet:
+
+* `adb install -r app.apk` → `Success`, cold launch `Status: ok`, dashboard resumed.
+* Installed the lower-code fixture and launched it, then `adb install -r app.apk` → `Success`
+  without uninstalling the fixture. First install time unchanged and dashboard resumed again.
+* Loaded 52 images, rotated, reordered, deleted and created 51 pages with full pixel dimensions
+  and 50 byte-identical JPEG streams. Imported that PDF, inserted a blank, reordered and deleted,
+  saved a new 51-page PDF, and verified its contents and the unchanged original.
+* `adb install --abi arm64-v8a app.apk` and launch also passed using the AVD's native bridge.
+  This is not a physical ARM phone test. The temporary test signer is not a release identity.
+
+A separate run showed Android's **Pixel Launcher isn't responding** dialog, mentioning
+`com.google.android.apps.nexuslauncher`, over an app that had installed and launched. That dialog
+belongs to the launcher. The test now dismisses it with **Wait** only: never **Close app**, and
+never skipping the dashboard or resumed-activity assertion. Releases additionally require the owner
+secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`; the CI check reports
+**Publication blocked** and skips upload when they are absent. It never substitutes a key.
+
+The release pipeline and its verification conditions are described in
+[README §6](README.md#6-install-build-and-release); the evidence for any particular distribution is
+linked from that release, not inferred from a Gradle build.

@@ -282,9 +282,9 @@ class EditEngine {
     }
 
     private fun drawImage(cs: PDPageContentStream, doc: PDDocument, op: EditOperation.Image) {
-        val bitmap = ImageCodec.decodeFull(op.file).let { bmp ->
-            val m = ImageCodec.matrixFor(ImageCodec.orientation(op.file))
-            if (!m.isIdentity) ImageCodec.applyTransform(bmp, m) else bmp
+        val matrix = ImageCodec.matrixFor(ImageCodec.orientation(op.file))
+        val bitmap = ImageCodec.decodeFull(op.file, forCanvas = !matrix.isIdentity).let { bmp ->
+            ImageCodec.applyTransform(bmp, matrix)
         }
         val xobject: PDImageXObject = LosslessFactory.createFromImage(doc, bitmap)
         cs.drawImage(xobject, op.x, op.y, op.width, op.height)

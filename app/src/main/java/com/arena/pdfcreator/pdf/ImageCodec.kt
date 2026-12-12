@@ -143,7 +143,11 @@ object ImageCodec {
      *    only one strip bitmap is alive at a time alongside the preallocated
      *    output, instead of holding a second full copy of the image.
      */
-    fun decodeFull(file: File, maxPixels: Long = MAX_FULL_DECODE_PIXELS): Bitmap {
+    fun decodeFull(
+        file: File,
+        maxPixels: Long = MAX_FULL_DECODE_PIXELS,
+        forCanvas: Boolean = false
+    ): Bitmap {
         val dims = dimensions(file)
         val pixels = dims.width.toLong() * dims.height.toLong()
         val mayHaveAlpha = dims.mime in ALPHA_CAPABLE_MIME
@@ -161,10 +165,10 @@ object ImageCodec {
         // option for the common case.
         val opts = BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.ARGB_8888
-            // A PNG/WebP with a real alpha channel must stay transparent; without
-            // this hint the decoder may report an opaque ARGB_8888 bitmap whose
-            // alpha is ignored, which would silently drop transparency.
-            inPremultiplied = false
+            // Bitmap.createBitmap(matrix) uses Canvas, which rejects straight
+            // alpha. Decode premultiplied for drawing only; don't relabel raw
+            // pixels or change untransformed exports. Both paths keep alpha.
+            inPremultiplied = forCanvas
             inScaled = false
         }
         val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()

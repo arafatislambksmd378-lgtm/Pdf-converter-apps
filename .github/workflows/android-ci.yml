@@ -6,9 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: android-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -17,16 +20,18 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -67,15 +72,6 @@ jobs:
           python3 scripts/ci-report.py assemble.log "$STATUS" "debug/instrumented compile"
           exit $STATUS
 
-      # ---------------------------------------------------------------- required: release APK assembly (no continue-on-error)
-      - name: Assemble release APK (unsigned)
-        run: |
-          set +e
-          ./gradlew --console=plain :app:assembleRelease > release.log 2>&1
-          STATUS=$?
-          python3 scripts/ci-report.py release.log "$STATUS" "release compile"
-          exit $STATUS
-
       # ---------------------------------------------------------------- required: lint (real gate, no exit-0 masking)
       - name: Lint
         run: |
@@ -88,19 +84,12 @@ jobs:
       # ---------------------------------------------------------------- required: offline manifest verification
       - name: Verify offline merged manifest (no INTERNET permission)
         run: |
-          set -e
-          MANIFEST=$(find app/build/intermediates -path '*merged_manifest*' -name AndroidManifest.xml | head -1)
-          if [ -z "$MANIFEST" ]; then
-            echo "::error::Merged AndroidManifest.xml not found; debug build did not produce it."
-            exit 1
+          manifest=$(find app/build/intermediates -path '*merged_manifest*/debug/*' -name AndroidManifest.xml -print -quit)
+          test -s "$manifest" || { echo "::error::Missing merged debug manifest"; exit 1; }
+          if grep -Eq 'android.permission.(INTERNET|ACCESS_NETWORK_STATE)' "$manifest"; then
+            echo "::error::Network permission in $manifest"; exit 1
           fi
-          echo "Inspecting $MANIFEST"
-          if grep -q "android.permission.INTERNET" "$MANIFEST"; then
-            echo "::error::INTERNET permission present in the final merged manifest. The app must stay offline."
-            grep -n "INTERNET\|ACCESS_NETWORK_STATE" "$MANIFEST" || true
-            exit 1
-          fi
-          echo "::notice::Merged manifest is INTERNET-free. App stays fully offline."
+          echo "::notice::Merged debug manifest is offline."
 
       - name: Unit test summary
         if: always()
@@ -110,20 +99,9 @@ jobs:
         if: failure()
         run: python3 scripts/ci-annotate-tests.py
 
-      # ---------------------------------------------------------------- artifacts (only after success)
-      - name: Upload debug & release APKs
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-builds
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reports
           path: |
@@ -132,150 +110,216 @@ jobs:
             *.log
           if-no-files-found: ignore
 
-  # ---------------------------------------------------------------- best-effort: instrumentation tests on emulator
   instrumentation:
-    name: Instrumentation tests (emulator, best-effort)
+    name: Device tests (API ${{ matrix.api }})
     runs-on: ubuntu-latest
-    needs: build
     timeout-minutes: 40
-    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 34]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v3
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-      - name: Run instrumented tests on emulator
-        uses: reactivecircus/android-emulator-runner@v2
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Prepare device tests
+        run: |
+          sudo chown "$(id -u)" /dev/kvm
+          status=0
+          ./gradlew --console=plain --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest > device.log 2>&1 || status=$?
+          python3 scripts/ci-report.py device.log "$status" 'Device test preparation'
+          exit "$status"
+      - name: Run instrumentation on emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
-          api-level: 30
+          api-level: ${{ matrix.api }}
+          target: google_apis
           arch: x86_64
+          profile: pixel_4
+          disable-spellchecker: true
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -camera-back none
           script: ./gradlew --console=plain :app:connectedDebugAndroidTest
-        continue-on-error: true
+      - name: Require executed device tests
+        if: always()
+        run: python3 scripts/ci-summary.py --device
+      - name: Annotate failures
+        if: failure()
+        run: python3 scripts/ci-annotate-tests.py --device
       - name: Upload instrumentation results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: instrumentation-results
-          path: app/build/reports/androidTests/
+          name: instrumentation-results-api-${{ matrix.api }}
+          path: |
+            device.log
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+          if-no-files-found: error
+
+  apk:
+    name: Release build and Android 14 install, update and PDF tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    outputs:
+      available: ${{ steps.distribution.outcome == 'success' }}
+      sha: ${{ steps.verify.outputs.sha }}
+      code: ${{ steps.verify.outputs.code }}
+      version: ${{ steps.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Prepare Android tools and emulator acceleration
+        run: |
+          sudo chown "$(id -u)" /dev/kvm
+          ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1 >> "$GITHUB_PATH"
+      # Only this main-only step can opt in to release signing. Without a
+      # configured key we still require the full AVD run, but no APK can leave it.
+      - name: Check owner signing setup
+        id: mode
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          HAS_STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          if [[ $HAS_STORE == true && $HAS_PASSWORD == true ]]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          else
+            message='Publication blocked. Set ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD in Settings → Secrets and variables → Actions, then run Android CI on main. See README §6.'
+            echo "::warning title=No release::$message"
+            echo "## $message" >> "$GITHUB_STEP_SUMMARY"
+            if [[ $HAS_STORE != "$HAS_PASSWORD" ]]; then
+              echo '::error::Incomplete signing configuration. Refusing to substitute a signer.'
+              exit 1
+            fi
+          fi
+      - name: Assemble release and prepare previous version
+        env:
+          DISTRIBUTE: ${{ steps.mode.outputs.enabled == 'true' }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-package.sh
+
+      - name: Sign with the persistent release identity (main only)
+        id: owner_sign
+        if: steps.mode.outputs.enabled == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: scripts/ci-sign.sh
+      - name: Non-distributable emulator rehearsal (no access to release secrets)
+        if: steps.mode.outputs.enabled != 'true'
+        run: |
+          echo '::notice::Testing the release variant only. These APKs will NOT be uploaded.'
+          # One disposable test fixture for both emulator inputs; never a release key.
+          ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 32)
+          export ANDROID_KEYSTORE_PASSWORD
+          store="$RUNNER_TEMP/fixture.p12"
+          trap 'rm -f "$store"' EXIT
+          keytool -genkeypair -alias pdfcreator -keystore "$store" -storetype PKCS12 \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD -keyalg RSA -keysize 2048 \
+            -validity 2 -dname 'CN=Android Debug'
+          ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$store")
+          export ANDROID_KEYSTORE_BASE64
+          scripts/ci-sign.sh
+      - name: Verify binary manifest, universal ABIs, integrity, signatures and signer continuity
+        id: verify
+        env:
+          DISTRIBUTE: ${{ steps.owner_sign.outcome == 'success' }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: scripts/ci-verify.sh
+      - name: Install the host-side PDF reader for verification
+        run: |
+          ./gradlew --stop
+          python3 -m venv "$RUNNER_TEMP/test-env"
+          "$RUNNER_TEMP/test-env/bin/pip" install --require-hashes --only-binary=:all: -r scripts/apk-test-requirements.txt
+          echo "$RUNNER_TEMP/test-env/bin" >> "$GITHUB_PATH"
+      - name: ADB fresh install, launch, same-key update, relaunch and real PDF round trip
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 3072M
+          # Set the phone viewport before boot. Resizing/density changes during
+          # Google APIs first boot can make Pixel Launcher block the app with an ANR.
+          pre-emulator-launch-script: |
+            sed -i -E '/^(hw.lcd.(width|height|density)|skin.(name|path))\s*=/d' "$ANDROID_AVD_HOME/test.avd/config.ini"
+            printf '\nhw.lcd.width=720\nhw.lcd.height=1800\nhw.lcd.density=280\nskin.name=720x1800\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -camera-back none
+          script: python3 scripts/test-apk.py "$PREVIOUS_CODE" "$VERSION_CODE"
+      - name: Check the exact bytes after the emulator test
+        run: sha256sum --check app.apk.sha256
+      - name: Upload only the verified distribution
+        id: distribution
+        if: steps.owner_sign.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-release
+          path: |
+            app.apk
+            app.apk.sha256
+            verified.md
+          if-no-files-found: error
+      - name: Upload release compilation diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-reports
+          path: |
+            app.log
+            previous.log
+            app/build/reports/
           if-no-files-found: ignore
 
-  # ---------------------------------------------------------------- installable APK on the release page
-  # Publishes the debug-signed APK as a GitHub Release asset on the default branch so it can be
-  # installed without digging through workflow-artifact archives.
   publish-apk:
-    name: Publish installable debug APK
+    name: Publish only the tested APK
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.apk.outputs.available == 'true'
+    needs: [build, instrumentation, apk]
     runs-on: ubuntu-latest
-    needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: gradle/actions/setup-gradle@v3
-
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-
-      - name: Build debug APK from the exact merged commit
-        run: |
-          set +e
-          ./gradlew --console=plain clean :app:assembleDebug > build.log 2>&1
-          STATUS=$?
-          python3 scripts/ci-report.py build.log "$STATUS" "apk build"
-          exit $STATUS
-
-      - name: Verify the APK is valid, signed and matches the source
-        run: |
-          set -e
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          test -f "$APK" || { echo "::error::APK not produced at $APK"; exit 1; }
-          ls -l "$APK"
-          # Validity + signing. minSdk 24 means AGP emits only the v2/v3 signing
-          # block (no v1 META-INF/*.RSA), so the checker parses the APK Sig Block.
-          python3 scripts/verify-apk.py "$APK" | tee apk-verify.txt
-          # Identity must match the declared Gradle config for the debug variant.
-          python3 - "$APK" <<'PY'
-          import sys, zipfile, re
-          with zipfile.ZipFile(sys.argv[1]) as z:
-              # The binary AndroidManifest.xml stores strings as UTF-16 or UTF-8 in
-              # its string pool; both encodings keep the literal package name.
-              raw = z.read("AndroidManifest.xml")
-          text = raw.decode("utf-16-le", errors="ignore") + raw.decode("utf-8", errors="ignore")
-          expected_pkg = "com.arena.pdfcreator.debug"
-          expected_pkg_base = "com.arena.pdfcreator"
-          assert expected_pkg_base in text, f"package {expected_pkg_base} not found in manifest"
-          print("manifest declares package:", expected_pkg_base, "(debug variant id:", expected_pkg + ")")
-          PY
-          echo "expected applicationId (debug): com.arena.pdfcreator.debug"
-          echo "expected versionName: 1.0   versionCode: 1"
-
-      - name: Report APK identity (aapt / apksigner)
-        run: |
-          set -e
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
-          echo "build-tools: $BT"
-          echo "===== aapt badging ====="
-          "$BT/aapt" dump badging "$APK" | grep -E "^(package|application-label|sdkVersion|targetSdkVersion|launchable-activity)" || true
-          echo "===== apksigner verify ====="
-          "$BT/apksigner" verify --verbose --print-certs "$APK" | head -25
-          echo "===== sha256 ====="
-          sha256sum "$APK"
-          # Promote the identity facts to annotations so they are readable without
-          # downloading the 27 MB artifact.
-          PKG=$("$BT/aapt" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          VER=$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
-          VCODE=$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
-          MINSDK=$("$BT/aapt" dump badging "$APK" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p")
-          TGT=$("$BT/aapt" dump badging "$APK" | sed -n "s/^targetSdkVersion:'\([^']*\)'.*/\1/p")
-          SCHEMES=$("$BT/apksigner" verify --verbose "$APK" | grep -E "Verified using" | tr '\n' ' ')
-          SIGNER=$("$BT/apksigner" verify --print-certs "$APK" | sed -n "s/^Signer #1 certificate DN: //p")
-          SIZE=$(stat -c %s "$APK")
-          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
-          echo "::notice title=APK identity::package=$PKG versionName=$VER versionCode=$VCODE minSdk=$MINSDK targetSdk=$TGT"
-          echo "::notice title=APK signature::${SCHEMES}signer DN: ${SIGNER}"
-          echo "::notice title=APK size and digest::size=$SIZE bytes sha256=$SHA"
-
-      - name: Confirm the APK was built from this commit
-        run: |
-          set -e
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          COMMIT=$(git rev-parse --short HEAD)
-          APK_TS=$(stat -c %Y "$APK")
-          SRC_TS=$(git log -1 --format=%ct)
-          echo "commit $COMMIT committed at $SRC_TS; APK mtime $APK_TS"
-          test "$APK_TS" -ge "$SRC_TS" || { echo "::error::APK is older than HEAD; it was not built from this commit"; exit 1; }
-          echo "APK was produced after the checked-out commit."
-
-      - name: Publish APK to the release page
+          name: verified-release
+      - name: Verify transfer, upload to a versioned draft and check the GitHub asset before publishing
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED: ${{ needs.apk.outputs.sha }}
+          VERSION: ${{ needs.apk.outputs.version }}
+          CODE: ${{ needs.apk.outputs.code }}
         run: |
-          set -e
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          SHA=$(git rev-parse --short HEAD)
-          TAG="apk-latest"
+          set -euo pipefail
+          echo "$EXPECTED  app.apk" | sha256sum -c -
+          sha256sum --check app.apk.sha256
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          tag="android-$CODE"
           {
-            echo "Debug-signed, installable APK built from \`main\` at commit \`$SHA\`."
-            echo ""
-            echo "Workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo ""
-            echo "Install with: adb install -r app-debug.apk"
-            echo ""
-            echo "Application ID \`com.arena.pdfcreator.debug\` (debug variant). Offline: the merged"
-            echo "manifest carries no INTERNET permission."
-          } > release-notes.md
-          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" "$APK" \
-            --title "PDF Creator - installable debug APK ($SHA)" \
-            --notes-file release-notes.md
+            echo 'Install **app.apk**. Updates replace the same release app without uninstalling.'
+            echo 'The old .debug app is separate; export its documents before removing it.'
+            echo
+            cat verified.md
+            echo
+            echo "[CI and Android 14 ADB checks]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID) · $GITHUB_SHA"
+          } > notes.md
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --title "PDF Creator $VERSION ($CODE)" \
+            --notes-file notes.md app.apk app.apk.sha256
+          digest=$(gh api "repos/$GH_REPO/releases" | jq -r --arg tag "$tag" \
+            '.[] | select(.tag_name == $tag and .draft) | .assets[] | select(.name == "app.apk") | .digest')
+          test "$digest" = "sha256:$EXPECTED"
+          gh release edit "$tag" --draft=false --latest
+          echo "::notice title=Direct download::$GITHUB_SERVER_URL/$GH_REPO/releases/download/$tag/app.apk"

@@ -3,7 +3,9 @@ package com.arena.pdfcreator.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -74,8 +76,16 @@ class DashboardUiTest {
     fun favoriteStarTogglesTheTool() {
         var toggled: String? = null
         setDashboard(onToggleFavorite = { toggled = it })
-        rule.onNodeWithContentDescription("Add favorite").performClick()
-        assertThat(toggled).isNotNull()
+        // Five different cards have an Add favorite button. Check the actual
+        // tool id, not just that a callback happened somewhere on the screen.
+        rule.onNode(
+            hasContentDescription("Add favorite") and hasAnyAncestor(hasTestTag("tool_images_to_pdf"))
+        ).performClick()
+        assertThat(toggled).isEqualTo("images_to_pdf")
+        rule.onNode(
+            hasContentDescription("Remove favorite") and hasAnyAncestor(hasTestTag("tool_merge"))
+        ).performClick()
+        assertThat(toggled).isEqualTo("merge")
     }
 
     @Test

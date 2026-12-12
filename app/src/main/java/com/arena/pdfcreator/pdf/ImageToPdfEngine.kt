@@ -16,10 +16,15 @@ import com.arena.pdfcreator.core.pdf.PageSizePt
 import com.arena.pdfcreator.core.pdf.PdfOperationResult
 import com.arena.pdfcreator.core.ProgressListener
 import com.arena.pdfcreator.core.ProcessingProgress
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.common.PDStream
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceGray
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
@@ -185,7 +190,7 @@ class ImageToPdfEngine {
         // Fast path: JPEG with no transform needs -> original DCT bytes, bit for bit.
         // The embedded stream is literally the source file (see JPEGFactory).
         if (source.isJpeg && !transformed) {
-            return runCatching { JPEGFactory.createFromStream(doc, source.file.inputStream()) }
+            return runCatching { source.file.inputStream().use { JPEGFactory.createFromStream(doc, it) } }
                 .getOrElse { losslessFromFile(doc, source.file) }
         }
         // PNG (and every non-JPEG) without a transform, plus every transformed
@@ -210,10 +215,11 @@ class ImageToPdfEngine {
         }
         // decodeFull never subsamples: it either returns full-resolution pixels or
         // throws a clear OUT_OF_MEMORY error. Strip assembly bounds peak memory.
-        val bitmap = ImageCodec.decodeFull(file)
-        val finalBitmap = if (matrix != null) ImageCodec.applyTransform(bitmap, matrix) else bitmap
+        var bitmap = ImageCodec.decodeFull(file, forCanvas = matrix != null)
         return try {
-            LosslessFactory.createFromImage(doc, finalBitmap)
+            // applyTransform recycles the source when it creates a replacement.
+            if (matrix != null) bitmap = ImageCodec.applyTransform(bitmap, matrix)
+            LosslessFactory.createFromImage(doc, bitmap)
         } catch (e: OutOfMemoryError) {
             // The image fits the decode budget but the transform/embed step ran out
             // of memory. Surface a clear, actionable error instead of degrading.
@@ -223,8 +229,7 @@ class ImageToPdfEngine {
                     "source image or close other apps and try again."
             )
         } finally {
-            if (finalBitmap !== bitmap) bitmap.recycle()
-            finalBitmap.recycle()
+            bitmap.recycle()
         }
     }
 
@@ -245,20 +250,25 @@ class ImageToPdfEngine {
             return null
         }
         return try {
-            val cos = doc.document.createCOSStream()
-            val ok = ImageCodec.writeStreamed(bitmap, cos, null)
-            if (!ok) {
-                cos.close()
+            fun imageStream(gray: Boolean): COSStream = doc.document.createCOSStream().apply {
+                setInt(COSName.WIDTH, bitmap.width)
+                setInt(COSName.HEIGHT, bitmap.height)
+                setInt(COSName.BITS_PER_COMPONENT, 8)
+                setItem(COSName.COLORSPACE, if (gray) PDDeviceGray.INSTANCE else PDDeviceRGB.INSTANCE)
+                setItem(COSName.FILTER, COSName.FLATE_DECODE)
+                setItem(COSName.SUBTYPE, COSName.IMAGE)
+            }
+            val rgb = imageStream(gray = false)
+            // The streamed path must keep transparency just like LosslessFactory.
+            // writeStreamed already supports a separate, row-buffered alpha plane.
+            val mask = if (bitmap.hasAlpha()) imageStream(gray = true) else null
+            if (!ImageCodec.writeStreamed(bitmap, rgb, mask)) {
+                mask?.close()
+                rgb.close()
                 return null
             }
-            cos.setInt(com.tom_roush.pdfbox.cos.COSName.WIDTH, bitmap.width)
-            cos.setInt(com.tom_roush.pdfbox.cos.COSName.HEIGHT, bitmap.height)
-            cos.setItem(com.tom_roush.pdfbox.cos.COSName.COLORSPACE,
-                com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB.INSTANCE)
-            cos.setInt(com.tom_roush.pdfbox.cos.COSName.BITS_PER_COMPONENT, 8)
-            cos.setItem(com.tom_roush.pdfbox.cos.COSName.FILTER, com.tom_roush.pdfbox.cos.COSName.FLATE_DECODE)
-            cos.setItem(com.tom_roush.pdfbox.cos.COSName.SUBTYPE, com.tom_roush.pdfbox.cos.COSName.IMAGE)
-            PDImageXObject(com.tom_roush.pdfbox.pdmodel.common.PDStream(cos), null)
+            if (mask != null) rgb.setItem(COSName.SMASK, mask)
+            PDImageXObject(PDStream(rgb), null)
         } catch (e: Exception) {
             null
         } finally {

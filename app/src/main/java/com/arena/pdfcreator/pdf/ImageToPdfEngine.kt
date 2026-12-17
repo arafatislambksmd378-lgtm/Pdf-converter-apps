@@ -210,8 +210,7 @@ class ImageToPdfEngine {
                 ImageCodec.dimensions(file).let { it.width.toLong() * it.height > streamingThresholdPixels }
             }.getOrDefault(false)
         ) {
-            streamedLossless(doc, file)?.let { return it }
-            // Fall through to the standard path if streaming could not complete.
+            return streamedLossless(doc, file)
         }
         // decodeFull never subsamples: it either returns full-resolution pixels or
         // throws a clear OUT_OF_MEMORY error. Strip assembly bounds peak memory.
@@ -234,46 +233,54 @@ class ImageToPdfEngine {
     }
 
     /**
-     * Embeds [file] at full resolution with constant memory: the bitmap is decoded
-     * once (strip-assembled if a single decode does not fit), then written row by
-     * row into a Flate stream that the PDF stores in its scratch file.
-     *
-     * Returns null when the streamed write is not possible, so the caller can fall
-     * back to the standard path instead of failing the export.
+     * Embeds [file] at full resolution. Formats supported by Android's region
+     * decoder never allocate a whole-image bitmap; other supported formats retain
+     * the previous bitmap-based row writer.
      */
-    private fun streamedLossless(doc: PDDocument, file: File): PDImageXObject? {
-        val bitmap = try {
-            ImageCodec.decodeFull(file)
-        } catch (e: PdfFileException) {
-            throw e
-        } catch (e: Exception) {
-            return null
-        }
+    private fun streamedLossless(doc: PDDocument, file: File): PDImageXObject {
+        val dims = ImageCodec.dimensions(file)
         return try {
             fun imageStream(gray: Boolean): COSStream = doc.document.createCOSStream().apply {
-                setInt(COSName.WIDTH, bitmap.width)
-                setInt(COSName.HEIGHT, bitmap.height)
+                setInt(COSName.WIDTH, dims.width)
+                setInt(COSName.HEIGHT, dims.height)
                 setInt(COSName.BITS_PER_COMPONENT, 8)
                 setItem(COSName.COLORSPACE, if (gray) PDDeviceGray.INSTANCE else PDDeviceRGB.INSTANCE)
                 setItem(COSName.FILTER, COSName.FLATE_DECODE)
                 setItem(COSName.SUBTYPE, COSName.IMAGE)
             }
             val rgb = imageStream(gray = false)
-            // The streamed path must keep transparency just like LosslessFactory.
-            // writeStreamed already supports a separate, row-buffered alpha plane.
-            val mask = if (bitmap.hasAlpha()) imageStream(gray = true) else null
-            if (!ImageCodec.writeStreamed(bitmap, rgb, mask)) {
-                mask?.close()
-                rgb.close()
-                return null
+            // PNG/WebP sources may carry alpha; preserving it with an SMask does
+            // not require holding the decoded pixels in memory.
+            val mask = if (dims.mime in setOf("image/png", "image/webp", "image/gif")) imageStream(gray = true) else null
+            if (dims.mime in REGION_DECODABLE_MIME_TYPES) {
+                ImageCodec.writeFileStreamed(file, rgb, mask)
+            } else {
+                val bitmap = ImageCodec.decodeFull(file)
+                try {
+                    if (!ImageCodec.writeStreamed(bitmap, rgb, mask)) {
+                        throw PdfFileException(
+                            AppErrorCode.OUT_OF_MEMORY,
+                            "Not enough memory to embed ${file.name} at full resolution."
+                        )
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
             }
             if (mask != null) rgb.setItem(COSName.SMASK, mask)
             PDImageXObject(PDStream(rgb), null)
-        } catch (e: Exception) {
-            null
-        } finally {
-            bitmap.recycle()
+        } catch (e: PdfFileException) {
+            throw e
+        } catch (e: OutOfMemoryError) {
+            throw PdfFileException(
+                AppErrorCode.OUT_OF_MEMORY,
+                "Not enough memory to embed ${file.name} at full resolution. Use a smaller source image or close other apps and try again."
+            )
         }
+    }
+
+    private companion object {
+        val REGION_DECODABLE_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
     }
 
     data class PdfRect(val left: Float, val bottom: Float, val width: Float, val height: Float) {

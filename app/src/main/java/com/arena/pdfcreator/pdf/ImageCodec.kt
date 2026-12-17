@@ -32,11 +32,11 @@ object ImageCodec {
     const val STRIP_HEIGHT = 1024
 
     /**
-     * Hard ceiling for a single full-resolution ARGB decode. Images larger than
-     * this cannot be embedded at Original Quality without exhausting the device
-     * memory budget, so the engine reports a clear error instead of silently
-     * downsampling them. ~120 MP matches the prior guard but is now enforced
-     * *without* the silent subsampling loop that used to sit under it.
+     * Hard ceiling for operations that require a whole-image ARGB bitmap (for
+     * example, applying a pixel transform). Untransformed large PNG/WebP/GIF
+     * images use [writeFileStreamed] and are not subject to this decode limit.
+     * Images that cannot fit a required full-image transform are rejected rather
+     * than silently downsampled.
      */
     const val MAX_FULL_DECODE_PIXELS = 120_000_000L
 
@@ -352,6 +352,88 @@ object ImageCodec {
             false
         } catch (e: OutOfMemoryError) {
             false
+        }
+    }
+
+    /**
+     * Decodes and embeds an image in bounded horizontal regions. Unlike
+     * [writeStreamed], this never allocates a bitmap for the whole source image:
+     * only one region, one pixel row and the output streams are live at a time.
+     * Pixel dimensions and alpha values are written unchanged.
+     */
+    fun writeFileStreamed(
+        file: File,
+        rgbStream: com.tom_roush.pdfbox.cos.COSStream,
+        alphaStream: com.tom_roush.pdfbox.cos.COSStream? = null
+    ) {
+        val dims = dimensions(file)
+        val decoder = try {
+            BitmapRegionDecoder.newInstance(file.absolutePath, false)
+        } catch (e: OutOfMemoryError) {
+            throw PdfFileException(AppErrorCode.OUT_OF_MEMORY, "Not enough memory to decode ${file.name} at full resolution")
+        } catch (e: Exception) {
+            throw PdfFileException(AppErrorCode.UNSUPPORTED_FORMAT, "Could not decode ${file.name} at full resolution")
+        } ?: throw PdfFileException(AppErrorCode.UNSUPPORTED_FORMAT, "Could not decode ${file.name} at full resolution")
+
+        try {
+            val rowPixels = try {
+                IntArray(dims.width)
+            } catch (e: OutOfMemoryError) {
+                throw PdfFileException(AppErrorCode.OUT_OF_MEMORY, "Not enough memory to process ${file.name} at full resolution")
+            }
+            val rgbRow = try {
+                ByteArray(Math.multiplyExact(dims.width, 3))
+            } catch (e: OutOfMemoryError) {
+                throw PdfFileException(AppErrorCode.OUT_OF_MEMORY, "Not enough memory to process ${file.name} at full resolution")
+            } catch (e: ArithmeticException) {
+                throw PdfFileException(AppErrorCode.OUT_OF_MEMORY, "Image ${file.name} is too wide to process at full resolution")
+            }
+            val alphaRow = if (alphaStream != null) ByteArray(dims.width) else null
+            // Keep each region near 1 MiB even for unusually wide panoramas.
+            val regionHeight = (1_048_576 / dims.width.coerceAtLeast(1)).coerceIn(1, STRIP_HEIGHT)
+            val options = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPremultiplied = false
+                inScaled = false
+            }
+
+            java.util.zip.DeflaterOutputStream(rgbStream.createRawOutputStream()).use { rgbOutput ->
+                val alphaOutput = alphaStream?.createRawOutputStream()?.let { java.util.zip.DeflaterOutputStream(it) }
+                try {
+                    var top = 0
+                    while (top < dims.height) {
+                        val height = minOf(regionHeight, dims.height - top)
+                        val region = try {
+                            decoder.decodeRegion(Rect(0, top, dims.width, top + height), options)
+                        } catch (e: OutOfMemoryError) {
+                            throw PdfFileException(AppErrorCode.OUT_OF_MEMORY, "Not enough memory to process ${file.name} at full resolution")
+                        } ?: throw PdfFileException(AppErrorCode.UNSUPPORTED_FORMAT, "Could not decode ${file.name} at full resolution")
+                        try {
+                            for (y in 0 until height) {
+                                region.getPixels(rowPixels, 0, dims.width, 0, y, dims.width, 1)
+                                var offset = 0
+                                for (pixel in rowPixels) {
+                                    rgbRow[offset++] = (pixel ushr 16).toByte()
+                                    rgbRow[offset++] = (pixel ushr 8).toByte()
+                                    rgbRow[offset++] = pixel.toByte()
+                                }
+                                rgbOutput.write(rgbRow)
+                                if (alphaOutput != null && alphaRow != null) {
+                                    for (x in rowPixels.indices) alphaRow[x] = (rowPixels[x] ushr 24).toByte()
+                                    alphaOutput.write(alphaRow)
+                                }
+                            }
+                        } finally {
+                            region.recycle()
+                        }
+                        top += height
+                    }
+                } finally {
+                    alphaOutput?.close()
+                }
+            }
+        } finally {
+            decoder.recycle()
         }
     }
 

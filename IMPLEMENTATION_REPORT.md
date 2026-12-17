@@ -3,6 +3,17 @@
 Historical feature report for PR #9 (base `2094a44`). See §10 for the installation investigation and [README §6](README.md#6-install-build-and-release) for current signing and delivery.
 Previous rounds: PR #6 (`arena/aa95bc50-…`, merge base `0b0e4e9`)
 
+## Current maintenance update
+
+The image batch workflow remains uncapped by image count and the Manage PDF Pages tool is already
+registered and implemented. Large untransformed PNG/WebP sources above the streaming threshold
+now use bounded `BitmapRegionDecoder` regions written directly to PDFBox scratch-backed Flate
+streams; this avoids allocating a full-resolution bitmap while preserving pixel dimensions and
+alpha. The image engine regression suite now checks 50, 51, 100, 200 and 500 pages. Validation for
+this update is pending: the initial requested Gradle run was terminated when its 3 GiB daemon was
+killed by the environment, and a retry is blocked by the installed Java 27 runtime. CI now uploads
+the verified `app-debug.apk` as the `debug-apk` artifact so it can be downloaded from the run.
+
 ## 1. Verification environment (read this first)
 
 The authoring sandbox has **no JDK, no Android SDK and no root**, and outbound network is limited

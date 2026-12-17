@@ -52,13 +52,14 @@ a stub. The one honest limitation is OCR (see §7).
 4. **EXIF orientation** is honoured (rotation/flip), and the per-image rotate buttons in the
    UI feed the same pipeline.
 5. **Very large images stay lossless.** If a single full-resolution decode does not fit,
-   `decodeStripsAssembled()` rebuilds the full-resolution bitmap region-by-region so the
-   guaranteed result is untouched resolution. Above 6 MP the embed is written **row by row**
-   into a Flate stream that PDFBox spills to its scratch file, keeping peak memory near a
-   single row buffer instead of several whole-image copies.
-6. **Genuine limits are reported, not hidden.** Beyond ~120 MP a lossless decode cannot be
-   guaranteed on a phone, so the engine raises a clear `OUT_OF_MEMORY` error explaining that
-   embedding without downsampling is impossible. It never degrades the image silently.
+   `decodeStripsAssembled()` rebuilds the full-resolution bitmap region-by-region. Above 6 MP,
+   untransformed PNG/WebP files are decoded in bounded regions and written **row by row**
+   directly into Flate streams that PDFBox spills to its scratch file, keeping bitmap memory
+   bounded independently of image height.
+6. **Genuine limits are reported, not hidden.** Operations that require a full-resolution
+   transformed bitmap have a 120 MP decode ceiling and report `OUT_OF_MEMORY` instead of
+   silently downsampling. Untransformed large PNG/WebP files use region streaming and
+   are not subject to that full-bitmap ceiling.
 7. `ORIGINAL_QUALITY` mode is the default; `FIT_IMAGE_TO_PAGE` / `FIT_PAGE_TO_IMAGE` / custom
    layouts are opt-in, and even then the embedded pixels are unchanged.
 
@@ -374,7 +375,8 @@ No analytics, no ad SDKs, no network libraries.
 
 ## 9. Testing
 
-Current suite (all green in CI):
+The existing suite last passed on the recorded CI run; validation of the current streaming update
+is pending its next workflow run:
 
 * `PageRangeTest` — parsing, odd/even, equal parts, chunking, validation.
 * `PdfEngineInstrumentationTest` — merge order/content, split modes, page removal/reorder/rotate,
@@ -384,8 +386,8 @@ Current suite (all green in CI):
   inspection, A4 normalization, output-naming collision safety, PDF header sniffing.
 * `ImageToPdfQualityTest` — the real `ImageToPdfEngine` end to end: byte-identical JPEG stream,
   lossless PNG, DPI independence, rotation geometry, EXIF detection, full-resolution and streamed
-  large-image embeds, page count/grouping for 1/2/3/9 images per page plus incomplete final groups,
-  and output integrity.
+  large-image embeds, batches of 50/51/100/200/500 images, page count/grouping for 1/2/3/9 images
+  per page plus incomplete final groups, and output integrity.
 * `UnicodePdfTextTest` — Bengali/Arabic/mixed-script text round-trips through the real engines and
   real PDF text extraction (never `?`), for text, watermark, header/footer, page numbers,
   Text → PDF and bookmark titles.
@@ -413,3 +415,7 @@ Current suite (all green in CI):
   identity and Bengali text on a real Android runtime).
 
 Report of what was verified where: see `IMPLEMENTATION_REPORT.md`.
+
+The Android CI build uploads the verified installable Debug APK as the `debug-apk` workflow
+artifact. Run `Android CI` with `workflow_dispatch`, then download that artifact from the completed
+run's **Artifacts** section.

@@ -152,6 +152,23 @@ class ImageToPdfQualityTest {
         }
     }
 
+    @Test
+    fun `image batches of 50 through 500 generate every page`() {
+        val image = fixture("jpeg_240x180.jpg")
+        val source = source(image)
+
+        listOf(50, 51, 100, 200, 500).forEach { count ->
+            val output = runEngine(
+                sources = List(count) { source },
+                name = "batch_$count.pdf"
+            )
+            assertThat(PdfIo.pageCount(output)).isEqualTo(count)
+            PDDocument.load(output).use { document ->
+                assertThat(document.numberOfPages).isEqualTo(count)
+            }
+        }
+    }
+
     // ----------------------------------------------------------- B. PNG
 
     @Test
